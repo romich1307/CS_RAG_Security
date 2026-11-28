@@ -119,7 +119,8 @@ def test_consolidation_requires_complete_inputs_and_keeps_exports_intact(tmp_pat
     assert [file.read_bytes() for file in files] == content
 
 
-def test_prepare_uses_recorded_responses_and_keeps_group_key_outside_packet(tmp_path):
+@pytest.fixture
+def paired_packet(tmp_path):
     source = tmp_path / 'base.zip'
     cards = []
     with ZipFile(source, 'w') as archive:
@@ -143,6 +144,11 @@ def test_prepare_uses_recorded_responses_and_keeps_group_key_outside_packet(tmp_
         archive.writestr(f'{visor.NORMAS}/rubrica_qa.md', 'Rúbrica QA.')
         archive.writestr(f'{visor.NORMAS}/gold_questions.json', '{"preguntas":[]}')
     packet, key = visor.prepare_pairs(source, tmp_path)
+    return source, cards, packet, key
+
+
+def test_prepare_uses_recorded_responses_and_keeps_group_key_outside_packet(tmp_path, paired_packet):
+    source, cards, packet, key = paired_packet
     dossier = visor.Dossier(packet, '2')
     assert {'antes': 20, 'despues': 20} == Counter(visor.load_groups(key, dossier).values())
     assert set(dossier.by_id) & {row['id_ciego'] for row in cards} == {f'{i:032x}' for i in range(20)}
@@ -154,3 +160,30 @@ def test_prepare_uses_recorded_responses_and_keeps_group_key_outside_packet(tmp_
             f'{visor.NORMAS}/rubrica_qa.md', f'{visor.NORMAS}/gold_questions.json'}
     with pytest.raises(ValueError, match='ya existe'):
         visor.prepare_pairs(source, tmp_path)
+
+
+def test_individual_report_uses_only_confirmed_annotations(tmp_path, paired_packet):
+    _, _, packet, key = paired_packet
+    dossier = visor.Dossier(packet, '1')
+    review = visor.Review(dossier, tmp_path, 'autor_1')
+    annotations = tmp_path / 'autor_1.json'
+    output = tmp_path / 'resultados'
+    annotations.write_bytes(review.export('anotaciones.json')[0])
+    with pytest.raises(ValueError, match='completa'):
+        visor.export_individual(dossier, annotations, key, output)
+    assert not output.exists()
+
+    for card_id in dossier.by_id:
+        save(review, card_id, labels())
+    original = review.export('anotaciones.json')[0]
+    annotations.write_bytes(original)
+    metrics, table = visor.export_individual(dossier, annotations, key, output)
+    rows = json.loads(metrics.read_bytes())
+    assert {r['metodo_revision'] for r in rows} == {'un_evaluador'}
+    assert {r['grupo']: r['numerador'] for r in rows if r['metrica'] == 'exactitud'} == {
+        'antes': 20, 'despues': 20, 'global': 40,
+    }
+    assert len(visor.read_csv(table.read_bytes())) == len(rows)
+    assert annotations.read_bytes() == original
+    with pytest.raises(ValueError, match='ya tiene un informe'):
+        visor.export_individual(dossier, annotations, key, output)

@@ -310,13 +310,13 @@ def agreement(first, second):
     return output
 
 
-def article_metrics(rows, groups=None):
+def article_metrics(rows, groups=None, *, accepted_status='consensuado'):
     cuts = {'global': list(rows.values())}
     for key, group in (groups or {}).items():
         cuts.setdefault(group, []).append(rows[key])
     result = []
     for group, values in cuts.items():
-        ok = [r for r in values if r['estado_revision'] == 'consensuado']
+        ok = [r for r in values if r['estado_revision'] == accepted_status]
         responses = [r for r in ok if r['tipo_salida'] == 'respuesta']
         abstentions = [r for r in ok if r['tipo_salida'] == 'abstencion']
         supported = [r for r in responses if r['cita_pertenece_contexto'] == 'si'
@@ -447,6 +447,29 @@ def load_groups(path, dossier):
     return groups
 
 
+def export_individual(dossier, annotations_path, key_path, output):
+    rows = read_annotations(annotations_path, dossier, 'autor_1')
+    groups = load_groups(key_path, dossier)
+    metrics = [
+        {'metodo_revision': 'un_evaluador', **row}
+        for row in article_metrics(rows, groups, accepted_status='anotado')
+    ]
+    json_path = output / 'metricas_finales.json'
+    csv_path = output / 'tablas_articulo.csv'
+    if json_path.exists() or csv_path.exists():
+        raise ValueError('La carpeta ya tiene un informe. Elige una carpeta de salida nueva.')
+    output.mkdir(parents=True, exist_ok=True)
+    with json_path.open('xb') as report:
+        report.write(json_bytes(metrics))
+    try:
+        with csv_path.open('xb') as report:
+            report.write(csv_bytes(list(metrics[0]), metrics))
+    except OSError:
+        json_path.unlink()
+        raise
+    return json_path, csv_path
+
+
 def security_inventory(source):
     with ZipFile(source) as archive:
         rows = read_csv(archive.read(SECURITY))
@@ -559,16 +582,19 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
     pairs = commands.add_parser('preparar-pares', help='Prepara el lote ciego de 40 salidas finales.')
     review = commands.add_parser('revisar', help='Abre una sesión individual de revisión.')
+    individual = commands.add_parser('resultados', help='Exporta las métricas de una evaluación individual.')
     merge = commands.add_parser('consolidar', help='Compara las dos exportaciones completas.')
     security = commands.add_parser('seguridad', help='Lista el inventario documental separado de T19.')
-    for entry in (pairs, review, merge, security):
+    for entry in (pairs, review, individual, merge, security):
         entry.add_argument('--paquete', type=Path, required=True, help='Archivo ZIP de entrada.')
-    for entry in (pairs, review, merge):
+    for entry in (pairs, review, individual, merge):
         entry.add_argument('--salida', type=outside_repo, required=True)
     for entry, port in ((review, 8765), (merge, 8766)):
         entry.add_argument('--pdf-dir', type=Path, help='Carpeta privada con los PDF autorizados.')
         entry.add_argument('--port', type=int, default=port)
-    review.add_argument('--autor', choices=('1', '2'), required=True)
+    review.add_argument('--autor', choices=('1', '2'), default='1')
+    individual.add_argument('--anotaciones', type=Path, required=True)
+    individual.add_argument('--clave', type=Path, required=True)
     merge.add_argument('--autor-1', type=Path, required=True)
     merge.add_argument('--autor-2', type=Path, required=True)
     merge.add_argument('--clave', type=Path, help='Clave reservada para la tabla antes/después.')
@@ -582,6 +608,11 @@ def main():
         elif args.command == 'revisar':
             dossier = Dossier(args.paquete, args.autor)
             serve(Review(dossier, args.salida, f'autor_{args.autor}', args.pdf_dir), args.port)
+        elif args.command == 'resultados':
+            dossier = Dossier(args.paquete)
+            reports = export_individual(dossier, args.anotaciones, args.clave, args.salida)
+            print('Informes de revisión individual')
+            print(*reports, sep='\n')
         else:
             dossier = Dossier(args.paquete)
             annotations = (read_annotations(args.autor_1, dossier, 'autor_1'),
