@@ -44,3 +44,36 @@ private_traces.json
 
 # Instrucciones locales de desarrollo
 /INSTRUCCIONES_CODEX_CS_RAG_Security.md
+
+# Evidencias locales, entregables y borradores de evaluación
+/*.zip
+/*.zip.sha256
+/resultados_definitivos_v5/
+/results/llm_abc_local/
+/results/t19_actual_*/
+/results/t19_v5_*/
+/results/detector_eval_*/
+/results/tablas_seguridad/
+/results/control_integridad_procedencia.json
+/experiments/attacks_t19_*.jsonl
+/scripts/run_t19_actual.py
+/scripts/run_t19_v5*.py
+/scripts/eval_detectores.py
+/scripts/make_security_tables.py
+/scripts/make_zip.py
+/EVALUACION_DETECTORES.md
+/LEEME_EVIDENCIAS.md
+/PENDIENTES_SEGURIDAD.md
+/RESULTADOS_DEFINITIVOS_SEGURIDAD_V5.md
+/RESULTADOS_FINALES_SEGURIDAD.md
+
+# Modelos locales y caché de ejecución
+/data/models/
+/models/
+/.ollama/
+/.cache/
+*.onnx
+*.gguf
+correspondencia_reservada.json
+t17_correspondencia_privada.json
+key.csv
