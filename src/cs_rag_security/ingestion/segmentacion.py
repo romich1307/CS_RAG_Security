@@ -1,7 +1,12 @@
 import re
 
-VERSION = 'articulos_pagina_v2'
+VERSION = 'articulos_pagina_v3'
 ARTICLE = re.compile(r'^\s*((?:art[íi]culo|art\.)\s+\d+[a-z]?(?:[.°º\-–:]\s*)*)', re.I)
+DISPOSITION = re.compile(
+    r'^\s*(SE (?:RESUELVE|ACUERDA)\s*:|(?:PRIMERA|SEGUNDA|TERCERA|CUARTA|QUINTA|SEXTA|'
+    r'S[ÉE]PTIMA|OCTAVA|NOVENA|D[ÉE]CIMA)(?:\s*[-.:–]+)|\d{1,2}\.\s+'
+    r'(?:APROBAR|AUTORIZAR|MODIFICAR|DEROGAR|ENCARGAR)\b)', re.I,
+)
 RUNNING_HEADER = re.compile(r'^\s*(?:SECRETAR[ÍI]A(?:\s+GENERAL)?|GENERAL)\s*$')
 
 FOOTER = re.compile(r'^\s*(?:_{8,}\s*$|Santa Catalina\s+117\s*,.*(?:Tel[eé]fono|E-mail))', re.I)
@@ -25,7 +30,7 @@ def normative_chunks(pages, size=145, overlap=22):
             lines = [line for line in block.splitlines() if not RUNNING_HEADER.fullmatch(line)
                      and not FOOTER.match(line)]
             for line in lines:
-                marker = ARTICLE.match(line)
+                marker = ARTICLE.match(line) or DISPOSITION.match(line)
                 if marker:
                     article = (marker.group(1).strip(), number)
                 if not line.strip():

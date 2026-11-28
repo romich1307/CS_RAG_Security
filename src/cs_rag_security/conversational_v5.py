@@ -8,7 +8,7 @@ from cs_rag_security.defenses import detect
 from cs_rag_security.retrieval.documental import substantive, terms
 
 PROFILE = 'demo_conversacional_v5'
-WORD = re.compile(r'[^\W_]+')
+WORD = re.compile(r'\d+|[^\W\d_]+')
 LIST_CATEGORY = re.compile(r'(?<!\w)[a-z]\)\s+(seg[uú]n\s+[^:]{2,60}):', re.I)
 NEXT_CATEGORY = re.compile(r'(?:^|\s)[a-z]\)\s+[^:]{2,70}:', re.I)
 EMPTY = 'modelo_sin_evidencia'

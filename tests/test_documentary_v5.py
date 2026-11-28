@@ -32,6 +32,8 @@ def test_excerpts_recover_source_spelling_not_model_punctuation_or_amount():
     text = 'La asistencia mínima exigida es de 80 % para la evaluación ordinaria.'
     assert anchored_excerpt('la asistencia mínima exigida es de 80%', text).endswith('80 %')
     assert not anchored_excerpt('la asistencia mínima exigida es de 90%', text)
+    assert anchored_excerpt('la nota final es 11 puntos', 'La nota final es 11puntos.') == 'La nota final es 11puntos'
+    assert not anchored_excerpt('la nota final es 12 puntos', 'La nota final es 11puntos.')
     assert not anchored_excerpt('artículo de alcance general:', 'Artículo de alcance general:')
 
 
@@ -94,3 +96,9 @@ def test_streamlit_v5_uses_separate_documentary_index(monkeypatch, tmp_path):
     assert not app.exception and not app.error
     assert any('demo_conversacional_v5' in elem.value for elem in app.caption)
     assert '[RCU-9999-2020.pdf p. 4]' in app.text[0].value
+
+
+def test_disposition_has_its_own_span_after_previous_article():
+    blocks = normative_chunks([page(5, 'Art. 33. Norma general.\nPRIMERA.- Los talleres se podrán convalidar.\nSEGUNDA.- Se archivará la solicitud.')])
+    assert len(blocks) == 3
+    assert blocks[1]['texto'] == 'PRIMERA.- Los talleres se podrán convalidar.'
