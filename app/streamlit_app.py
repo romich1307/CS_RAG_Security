@@ -157,9 +157,9 @@ with st.container(key='consulta'):
             'perfil-c', DEMO_LABEL,
         ) == DEMO_LABEL
 
-        provider_values = ('mock', 'local') if demo else ('mock', 'local', 'api')
+        provider_values = ('local', 'mock') if demo else ('mock', 'local', 'api')
         if st.session_state.get('proveedor') == 'api' and demo:
-            st.session_state['proveedor'] = 'mock'
+            st.session_state['proveedor'] = 'local'
         with provider_col:
             provider = st.selectbox(
                 'Proveedor', provider_values, format_func=PROVIDER_LABELS.get, key='proveedor',
@@ -178,13 +178,13 @@ with st.container(key='consulta'):
                     'Consulta documental provisional', value=True, key='documental',
                     help='Desmarque esta opción para solicitar una comprobación de vigencia.',
                 )
-                version = 2
+                version = 5
                 if demo:
                     profile = PROFILE
                     if provider == 'local':
                         version = st.selectbox(
                             'Versión conversacional', tuple(VERSION_PROFILES),
-                            format_func=VERSION_PROFILES.get,
+                            index=tuple(VERSION_PROFILES).index(5), format_func=VERSION_PROFILES.get,
                         )
                         profile = VERSION_PROFILES[version]
                     st.caption(f'Perfil {profile}. Las fuentes indican el PDF y la página del índice.')

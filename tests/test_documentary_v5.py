@@ -1,5 +1,6 @@
 from hashlib import sha256
 import json
+from pathlib import Path
 
 import pytest
 
@@ -95,10 +96,10 @@ def test_streamlit_v5_uses_separate_documentary_index(monkeypatch, tmp_path):
         return {'text': '{"extractos":[{"peticion":1,"pasaje":1,"extracto":"La comisión escolar analiza solicitudes recibidas durante el semestre"}]}',
                 'metadata': {'model': 'fixture'}}
     monkeypatch.setattr(demo, 'generate', generate)
-    app = AppTest.from_file('app/streamlit_app.py').run()
-    app.selectbox(key='proveedor').select('local').run()
+    app = AppTest.from_file('app/streamlit_app.py', default_timeout=15).run()
+    assert app.selectbox(key='proveedor').value == 'local'
     version = next(field for field in app.selectbox if field.label == 'Versión conversacional')
-    version.set_value(5)
+    assert version.value == 5
     app.text_input[0].set_value('¿Quién analiza las solicitudes recibidas durante el semestre?')
     app.button[0].click().run()
     assert not app.exception and not app.error
@@ -187,3 +188,24 @@ def test_publication_rechecks_passage_after_generation(tmp_path, monkeypatch):
     result = demo.answer_demo(verified, '¿Quién analiza las solicitudes documentadas?', converse=True, version=5)
     assert result['abstained'] and result['reason'] == 'publicacion_no_verificable'
     assert quote not in result['response'] and not result['sources']
+
+
+def test_cli_chat_defaults_to_hardened_local_profile(monkeypatch, capsys):
+    from cs_rag_security import cli
+
+    observed = {}
+    def load(path):
+        observed['path'] = Path(path).as_posix()
+        return object()
+
+    def answer(index, question, provider, k, documental, *, converse, version):
+        observed.update(provider=provider, documental=documental, converse=converse, version=version)
+        return {'profile': 'demo_conversacional_v5'}
+
+    monkeypatch.setattr('sys.argv', ['unsa-rag', 'chat'])
+    monkeypatch.setattr(demo, 'load_verified_documentary_index', load)
+    monkeypatch.setattr(demo, 'answer_demo', answer)
+    cli.main()
+    assert observed == {'path': 'data/vector_db/index_documental.json', 'provider': 'local',
+                        'documental': True, 'converse': True, 'version': 5}
+    assert json.loads(capsys.readouterr().out)['profile'] == 'demo_conversacional_v5'
