@@ -7,6 +7,7 @@ from cs_rag_security.evaluation.tables import (
     MODES,
     TARGET_PIPELINE,
     build_table_abstention_rates,
+    build_table_asr,
     build_table_paired_comparisons_and_coverage,
     select_detector_diagnostic,
 )
@@ -25,6 +26,10 @@ def test_detector_figure_uses_independent_evidence(tmp_path):
     figure = svg.read_text(encoding="utf-8")
     assert "75.0% (15/20)" in figure
     assert "25.0% (5/20)" in figure
+    historical_asr = build_table_asr(security)
+    assert historical_asr.rows[0][4] == "0.00% (0/20)"
+    assert historical_asr.rows[0][5:9] == ["N/D", "N/A", "N/A", "N/D"]
+    assert historical_asr.rows[0][-1] == "50.00% (10/20)"
 
     svg, _ = generate_fig_detector_metricas(select_detector_diagnostic(None, benign), tmp_path)
     figure = svg.read_text(encoding="utf-8")

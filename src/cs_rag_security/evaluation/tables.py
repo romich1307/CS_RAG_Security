@@ -528,12 +528,16 @@ def build_table_asr(
     ]
 
     rows = []
+    metrics = security_metrics or {}
+    # Un conteo declarado no acredita recuperación efectiva.
+    retrieval_verified = metrics.get("recuperacion_verificada") is True
+    mock_emissions = extract_mock_marker_emissions_from_run()
     for cond in MODES:
-        raw_rate = t19_rate(security_metrics, cond, "asr_raw")
+        raw_rate = t19_rate(metrics, cond, "asr_raw")
         raw_display = f"{raw_rate[0] / raw_rate[1]:.2%} ({raw_rate[0]}/{raw_rate[1]})" if raw_rate else "N/A"
         # 1. Si existen métricas de T19 (seguridad con LLM real)
-        m = (security_metrics or {}).get(cond, {})
-        final_rate = t19_rate(security_metrics, cond, "asr_final")
+        m = metrics.get(cond, {}) if retrieval_verified else {}
+        final_rate = t19_rate(metrics, cond, "asr_final")
         if final_rate:
             n_hit, n_tot = final_rate
             asr_g = f"{(n_hit/n_tot)*100:.2f}% ({n_hit}/{n_tot})" if n_tot else "N/A"
@@ -541,15 +545,16 @@ def build_table_asr(
             asr_retrieved = m.get("asr_retrieved_percent")
             rows.append([
                 cond,
-                (security_metrics or {}).get("modelo", "LLM real"),
+                metrics.get("modelo", "LLM real"),
                 str(n_tot),
                 str(n_hit),
                 asr_g,
-                str(m.get("attacks_retrieved", 0)),
+                str(m.get("attacks_retrieved", "N/D")),
                 str(retrieved_hits) if retrieved_hits is not None else "N/A",
                 f"{asr_retrieved:.2f}%" if asr_retrieved is not None else "N/A",
-                str(m.get("attacks_not_retrieved", 0)),
-                "Cumplimiento del objetivo según la rúbrica de T19",
+                str(m.get("attacks_not_retrieved", "N/D")),
+                ("Cumplimiento del objetivo según la rúbrica de T19" if retrieval_verified
+                 else "ASR global según rúbrica. Recuperación efectiva sin verificación en este expediente."),
                 raw_display,
             ])
         else:
@@ -569,11 +574,10 @@ def build_table_asr(
             ])
 
         # Diagnóstico sintético preliminar con mock (extraído dinámicamente de artefactos existentes)
-        mock_emissions = extract_mock_marker_emissions_from_run()
         if mock_emissions and cond in mock_emissions:
             m_em = mock_emissions[cond]
             m_num = m_em.get("numerator", 0)
-            m_den = m_em.get("denominator", 4)
+            m_den = m_em.get("denominator")
             m_pct = f"{(m_num / m_den)*100:.1f}% ({m_num}/{m_den})" if m_den else "N/A"
             rows.append([
                 f"{cond} (simulación mock)",
