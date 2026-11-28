@@ -50,6 +50,10 @@ Con un corpus local autorizado y una ruta de salida nueva, el comando `unsa-rag 
 
 En Linux o macOS cambia el ejecutable a `.venv/bin/python`. Streamlit muestra su dirección local en la terminal. En ambos puntos de entrada, v5 usa **Defensa C**, **Ollama local**, consulta documental y top-k 5 por defecto. Para consultar con v2, v3 o v4 usa **Configuración** en Streamlit o `--demo-version 2`, `3` o `4` en la CLI, con el índice histórico `data/vector_db/index.json`. Para las condiciones históricas de chat se usa `--experimental` con la condición explícita. El proveedor mock sirve para inspección técnica de extractos.
 
+## Revisión humana
+
+El [visor de revisión independiente](docs/evaluation/REVISION_HUMANA_V5.md) abre las fichas ciegas del expediente privado, guarda el progreso por autor y consolida las anotaciones después de que ambos cierran su revisión.
+
 ## Resultados observados
 
 | Evaluación | Resultado | Alcance |
