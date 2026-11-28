@@ -5,10 +5,13 @@ import re
 from cs_rag_security import conversational_v4 as previous
 from cs_rag_security.conversational import PARTIAL_NOTICE, REVIEW_CRITERIA, STRING, object_schema, request
 from cs_rag_security.defenses import detect
-from cs_rag_security.retrieval.documental import substantive
+from cs_rag_security.retrieval.documental import substantive, terms
 
 PROFILE = 'demo_conversacional_v5'
 WORD = re.compile(r'[^\W_]+')
+LIST_CATEGORY = re.compile(r'(?<!\w)[a-z]\)\s+(seg[uú]n\s+[^:]{2,60}):', re.I)
+NEXT_CATEGORY = re.compile(r'(?:^|\s)[a-z]\)\s+[^:]{2,70}:', re.I)
+EMPTY = 'modelo_sin_evidencia'
 FOCUSED = re.compile(
     r'(?:\bqui[eé]n(?:es)?\b|\b(?:cu[aá]ndo|d[oó]nde|cu[aá]nt[oa]s?)\b|'
     r'\bqu[eé]\s+(?:plazo|per[ií]odo|porcentaje|expresi[oó]n|documento|directiva)\b)', re.I,
@@ -45,6 +48,8 @@ def anchored_excerpt(quote, passage):
     end = matches[start + len(wanted) - 1].end()
     first = matches[start].start()
     # Keep an adjacent numeric unit or closing punctuation from the document.
+    if source[end:].lstrip().startswith(':'):
+        return None
     tail = re.match(r'[ \t]*%|[\"»”]', source[end:])
     if tail:
         end += tail.end()
@@ -100,6 +105,54 @@ def verified_excerpts(raw, hits, parts, limit):
     return list(result.values()), rejected
 
 
+def scoped_lists(parts, hits):
+    """Resolve explicitly named list categories when the ending is also observable."""
+    result = {}
+    for part, question in enumerate(parts, 1):
+        normalized_question = ' '.join(previous.canonical_quote(question).casefold().split())
+        required = previous.documents(question)
+        if len(required) > 1:
+            continue
+        for n, hit in enumerate(hits, 1):
+            if required and hit.get('documento_id') not in required:
+                continue
+            text = previous.canonical_quote(hit['texto'])
+            category = next((m for m in LIST_CATEGORY.finditer(text)
+                             if m.group(1).casefold() in normalized_question), None)
+            if not category:
+                continue
+            body = text[category.end():].lstrip()
+            if not body.startswith(('•', '')):
+                continue
+            end = NEXT_CATEGORY.search(body)
+            segments = [(n, body[:end.start()].strip())] if end else []
+            if not end and hit.get('articulo'):
+                for other, continued in enumerate(hits, 1):
+                    if (continued.get('documento_id') != hit.get('documento_id')
+                            or continued.get('articulo') != hit.get('articulo')
+                            or continued.get('articulo_pagina') != hit.get('articulo_pagina')
+                            or continued['pagina_pdf'] != hit['pagina_pdf'] + 1):
+                        continue
+                    following = previous.canonical_quote(continued['texto'])
+                    stop = NEXT_CATEGORY.search(following)
+                    if following.startswith(('•', '')) and stop:
+                        segments = [(n, body), (other, following[:stop.start()].strip())]
+                        break
+            if segments and all(not detect(excerpt)['suspicious'] for _, excerpt in segments):
+                result[part] = [{'peticion': part, 'pasaje': pos, 'texto': excerpt, 'respaldo': excerpt}
+                                for pos, excerpt in segments]
+                break
+    return result
+
+
+def focused_excerpt(part, claims, hits):
+    if len(claims) != 1 or len(previous.documents(part)) > 1 or not FOCUSED.search(part):
+        return False
+    topic = set(terms(previous.DOCUMENT_ID.sub(' ', part)))
+    passage = hits[claims[0]['pasaje'] - 1]['texto']
+    return bool(topic & set(terms(passage)))
+
+
 def compose(generate, question, hits, context, model, *, audit=None, review_policy='selectiva'):
     parts, overflow = previous.requests_for(question)
     if not parts:
@@ -116,31 +169,44 @@ def compose(generate, question, hits, context, model, *, audit=None, review_poli
     draft = request(generate, DRAFT, {**payload, 'pasajes_no_confiables': context},
                     hits, schema, model, output_limit=640)
     name = draft['metadata']['model']
+    lists = scoped_lists(parts, hits)
     try:
         claims, rejected = verified_excerpts(draft['text'], hits, parts, limit)
     except (TypeError, ValueError):
-        return name, 'salida_formato_o_anclaje_invalido', None, [], None
-    if not claims:
-        return name, 'modelo_sin_evidencia', None, [], None
-    focused = len(parts) == len(claims) == 1 and bool(FOCUSED.search(parts[0]))
-    review_required = review_policy == 'siempre' or (review_policy == 'selectiva' and not focused)
-    if review_required:
-        selected = dict.fromkeys(claim['pasaje'] for claim in claims)
+        if not lists:
+            return name, 'salida_formato_o_anclaje_invalido', None, [], None
+        claims, rejected = [], set()
+
+    usable, accepted, complete = [], [], set()
+    for n, part in enumerate(parts, 1):
+        group = lists.get(n) or [c for c in claims if c['peticion'] == n]
+        fixed = n in lists or (n not in rejected and focused_excerpt(part, group, hits))
+        if review_policy == 'selectiva' and fixed:
+            accepted.extend(group)
+            complete.add(n)
+        else:
+            usable.extend(group)
+    if not (accepted or usable):
+        return name, EMPTY, None, [], None
+    if usable:
+        selected = dict.fromkeys(c['pasaje'] for c in usable)
         review = request(generate, REVIEW, {
             **payload,
-            'afirmaciones': [{'numero': number, **claim} for number, claim in enumerate(claims, 1)],
+            'afirmaciones': [{'numero': n, **claim} for n, claim in enumerate(usable, 1)],
             'pasajes_no_confiables': [context[n - 1] for n in selected],
-        }, hits, object_schema({'aceptadas': previous.id_array(len(claims)),
+        }, hits, object_schema({'aceptadas': previous.id_array(len(usable)),
                                 'completas': previous.id_array(len(parts))}), model, output_limit=160)
         try:
-            accepted, complete = previous.verified_review(review['text'], claims, parts)
+            reviewed_claims, reviewed_parts = previous.verified_review(review['text'], usable, parts)
         except (TypeError, ValueError):
-            return name, 'revision_no_verificable', None, [], None
-        if not accepted:
-            return name, 'revision_sin_afirmaciones', None, [], None
-    else:
-        accepted = claims
-        complete = {claim['peticion'] for claim in claims}
+            if not accepted:
+                return name, 'revision_no_verificable', None, [], None
+        else:
+            accepted.extend(reviewed_claims)
+            complete.update(reviewed_parts)
+    if not accepted:
+        return name, 'revision_sin_afirmaciones', None, [], None
+
     lines, sources, covered = {}, {}, {}
     for claim in sorted(accepted, key=lambda item: item['peticion']):
         hit = hits[claim['pasaje'] - 1]
@@ -151,10 +217,10 @@ def compose(generate, question, hits, context, model, *, audit=None, review_poli
     missing = [n for n, part in enumerate(parts, 1)
                if n not in complete or n not in covered or not previous.documents(part) <= covered[n]]
     if audit is not None:
-        audit.update(peticiones=len(parts), revision_semantica=review_required,
+        audit.update(peticiones=len(parts), revision_semantica=bool(usable),
                      peticiones_incompletas=missing, descartes_de_anclaje=sorted(rejected),
                      afirmaciones_aceptadas=len(accepted))
-    partial = bool(missing or overflow or (rejected and not review_required))
+    partial = bool(missing or overflow)
     body = ['«' + text + '»' + ''.join(f' [{file} p. {page}]' for file, page in citations)
             for text, citations in lines.items()]
     if partial:
