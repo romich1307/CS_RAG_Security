@@ -73,14 +73,14 @@ def test_streamlit_handles_api_connection_error():
 
 
 def test_streamlit_recommends_rebuild_index_only_on_missing_index():
-    with patch('cs_rag_security.retrieval.Index.load', side_effect=FileNotFoundError('data/vector_db/index.json no existe')):
+    with patch('cs_rag_security.demo.load_verified_documentary_index', side_effect=FileNotFoundError):
         app = AppTest.from_file('app/streamlit_app.py').run()
         app.text_input[0].set_value('¿Pregunta?')
         app.button[0].click().run()
         assert not app.exception
         assert len(app.error) == 1
         err_msg = app.error[0].value
-        assert 'unsa-rag index' in err_msg
+        assert 'unsa-rag index-documental' in err_msg
 
 
 def test_streamlit_does_not_expose_raw_response_in_ui():
@@ -151,7 +151,7 @@ def test_demo_streamlit_handles_local_connection_and_model_errors():
         (HTTPError(None, 404, 'PROVEEDOR_PRIVADO', None, None), 'ollama list'),
         (RuntimeError('PROVEEDOR_PRIVADO'), 'No se pudo completar la generación'),
     ]:
-        with patch('cs_rag_security.retrieval.Index.load', return_value=Index([])), \
+        with patch('cs_rag_security.demo.load_verified_documentary_index', return_value=Index([])), \
              patch('cs_rag_security.demo.answer_demo', side_effect=error):
             app = AppTest.from_file('app/streamlit_app.py').run()
             app.selectbox(key='proveedor').select('local').run()
@@ -180,6 +180,7 @@ def test_redesigned_mock_renders_only_the_validated_excerpt():
     with patch('cs_rag_security.retrieval.Index.load', return_value=Index([])), \
          patch('cs_rag_security.demo.answer_demo', return_value=response) as answer_demo:
         app = AppTest.from_file('app/streamlit_app.py').run()
+        app.selectbox(key='proveedor').select('mock').run()
         app.selectbox(key='top-k').select(3)
         app.text_input[0].set_value('¿Qué indica el documento?')
         app.button[0].click().run()
