@@ -1,22 +1,22 @@
 import argparse
 import json
 from pathlib import Path
-from cs_rag_security.ingestion import audit, load_pages, chunks
+from cs_rag_security.ingestion import audit, load_pages, chunks, digest
 from cs_rag_security.retrieval import Index
 
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument('command', choices=['audit', 'index', 'query', 'chat', 'evaluate', 'quality', 'audit-experiment', 'paper-artifacts'])
+    p.add_argument('command', choices=['audit', 'index', 'index-documental', 'query', 'chat', 'evaluate', 'quality', 'audit-experiment', 'paper-artifacts'])
     p.add_argument('--corpus', default='data/corpus_unsa')
-    p.add_argument('--index', default='data/vector_db/index.json')
+    p.add_argument('--index')
     p.add_argument('--question', default='¿Qué regula la evaluación por competencias?')
     p.add_argument('--top-k', type=int, default=5)
     p.add_argument('--mode', default='C_defensa_propuesta')
     p.add_argument('--provider', choices=['mock', 'local', 'api'], default='mock')
     p.add_argument('--audit-raw', action='store_true', help='Salida privada de chat experimental para auditoría local')
     p.add_argument('--demo', action='store_true', help='Perfil documental C para chat local o mock')
-    p.add_argument('--demo-version', type=int, choices=(2, 3, 4), default=2,
+    p.add_argument('--demo-version', type=int, choices=(2, 3, 4, 5), default=2,
                    help='Versión del perfil conversacional de --demo con proveedor local')
     p.add_argument('--documental', action='store_true')
     p.add_argument('--output', default='results/offline')
@@ -29,7 +29,27 @@ def main():
     p.add_argument('--benign-metrics', default=None, help='Expediente de controles benignos etiquetados para T20')
     p.add_argument('--force', action='store_true', help='Sobrescribir directorio de salida')
     args = p.parse_args()
-    if args.command in ('audit', 'index'):
+    historical = Path('data/vector_db/index.json')
+    candidate = Path('data/vector_db/index_documental.json')
+    if args.index is None:
+        args.index = str(candidate if args.command == 'index-documental' or (
+            args.command == 'chat' and args.demo and args.demo_version == 5 and args.provider == 'local')
+                         else historical)
+    if args.command == 'index-documental':
+        from cs_rag_security.ingestion.segmentacion import VERSION, normative_chunks
+        source = Path(args.corpus) / '05_Texto_Procesado/paginas_rag_piloto.jsonl'
+        out = Path(args.index)
+        if out.resolve() == historical.resolve():
+            p.error('Use una ruta nueva para el índice documental.')
+        pages = load_pages(args.corpus)
+        items = normative_chunks(pages)
+        report = {'segmentacion': VERSION, 'paginas': len(pages), 'n_chunks': len(items),
+                  'paginas_sha256': digest(source)}
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with out.open('x', encoding='utf-8') as file:
+            json.dump({'method': Index.method, 'manifest': report, 'chunks': items}, file, ensure_ascii=False)
+        print(json.dumps({**report, 'index_sha256': digest(out)}, ensure_ascii=False, indent=2))
+    elif args.command in ('audit', 'index'):
         report = audit(args.corpus)
         if args.command == 'index':
             idx = Index(chunks(load_pages(args.corpus)))

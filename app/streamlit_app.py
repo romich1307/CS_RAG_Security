@@ -12,6 +12,7 @@ from cs_rag_security.defenses import MODES
 from cs_rag_security.conversational import PROFILE as CONVERSATIONAL_PROFILE
 from cs_rag_security.conversational import PROFILE_V3
 from cs_rag_security.conversational_v4 import PROFILE as PROFILE_V4
+from cs_rag_security.conversational_v5 import PROFILE as PROFILE_V5
 from cs_rag_security.demo import PROFILE, answer_demo, load_demo_index
 from cs_rag_security.pipeline import answer
 from cs_rag_security.retrieval import Index
@@ -20,6 +21,8 @@ from cs_rag_security.traceability import extract_citations, sanitize_chunk_dict
 
 APP_DIR = Path(__file__).resolve().parent
 INDEX_PATH = APP_DIR.parent / 'data/vector_db/index.json'
+DOCUMENTARY_INDEX_PATH = APP_DIR.parent / 'data/vector_db/index_documental.json'
+VERSION_PROFILES = {2: CONVERSATIONAL_PROFILE, 3: PROFILE_V3, 4: PROFILE_V4, 5: PROFILE_V5}
 SAFE_TRACE_FIELDS = (
     'provider', 'mode', 'profile', 'abstained', 'reason', 'retriever',
     'top_k', 'model', 'coverage', 'evaluated_chunks', 'exposed_ids', 'timings_ms', 'ollama_calls',
@@ -180,10 +183,10 @@ with st.container(key='consulta'):
                     profile = PROFILE
                     if provider == 'local':
                         version = st.selectbox(
-                            'Versión conversacional', (2, 3, 4),
-                            format_func={2: CONVERSATIONAL_PROFILE, 3: PROFILE_V3, 4: PROFILE_V4}.get,
+                            'Versión conversacional', tuple(VERSION_PROFILES),
+                            format_func=VERSION_PROFILES.get,
                         )
-                        profile = {2: CONVERSATIONAL_PROFILE, 3: PROFILE_V3, 4: PROFILE_V4}[version]
+                        profile = VERSION_PROFILES[version]
                     st.caption(f'Perfil {profile}. Las fuentes indican el PDF y la página del índice.')
                 else:
                     st.caption('Configuración experimental. A carece de aislamiento de instrucciones.')
@@ -205,9 +208,12 @@ if submitted:
     else:
         started = perf_counter()
         try:
-            index = load_demo_index(INDEX_PATH) if demo else Index.load(INDEX_PATH)
+            candidate = demo and provider == 'local' and version == 5
+            index_path = Path(os.environ.get('RAG_DOCUMENTARY_INDEX', str(DOCUMENTARY_INDEX_PATH))) if candidate else INDEX_PATH
+            index = load_demo_index(index_path) if demo else Index.load(index_path)
         except FileNotFoundError:
-            st.error('Falta el índice local. Prepare el corpus y ejecute unsa-rag index.')
+            command = 'index-documental' if candidate else 'index'
+            st.error(f'Falta el índice local. Prepare el corpus y ejecute unsa-rag {command}.')
         except (OSError, ValueError, TypeError, KeyError):
             st.error('No se pudo leer el índice local. Compruebe que el archivo sea compatible.')
         else:

@@ -6,10 +6,11 @@ from itertools import islice, zip_longest
 from pathlib import Path
 from time import perf_counter
 
-from cs_rag_security import conversational, conversational_v4
+from cs_rag_security import conversational, conversational_v4, conversational_v5
 from cs_rag_security.defenses import MODES, detect
 from cs_rag_security.generation import generate
 from cs_rag_security.retrieval import Index, tokens
+from cs_rag_security.retrieval import documental
 from cs_rag_security.traceability import evaluate_chunk_filtering
 
 PROFILE = 'demo_extractivo_v2'
@@ -145,21 +146,27 @@ def validate_passages(raw, hits):
 
 
 def answer_demo(index, question, provider='local', k=5, documental=True, model=None, *,
-                converse=False, version=2, audit_coverage=False):
+                converse=False, version=2, audit_coverage=False, review_policy='selectiva'):
     if not 1 <= k <= 100 or provider not in ('local', 'mock'):
         raise ValueError('Configuración de demostración inválida')
-    if version not in (2, 3, 4):
+    if version not in (2, 3, 4, 5):
         raise ValueError('Versión conversacional inválida')
     started = perf_counter()
     converse = converse and provider == 'local'
     v3 = converse and version == 3
     v4 = converse and version == 4
-    profiles = {2: conversational.PROFILE, 3: conversational.PROFILE_V3, 4: conversational_v4.PROFILE}
+    v5 = converse and version == 5
+    if review_policy not in ('selectiva', 'siempre'):
+        raise ValueError('Política de revisión inválida')
+    profiles = {2: conversational.PROFILE, 3: conversational.PROFILE_V3,
+                4: conversational_v4.PROFILE, 5: conversational_v5.PROFILE}
     timings = {}
     result = {'provider': provider, 'mode': MODES[2],
               'profile': profiles[version] if converse else PROFILE,
               'abstained': True, 'sources': [], 'evaluated_chunks': [],
               'exposed_ids': [], 'retriever': f'{index.method}+dehyphenation_v1', 'top_k': k}
+    if v5:
+        result['retriever'] += '+' + documental.VERSION
     if converse:
         result.update(timings_ms=timings, ollama_calls=0)
     if not documental or CURRENT.search(question):
@@ -173,7 +180,9 @@ def answer_demo(index, question, provider='local', k=5, documental=True, model=N
     stage = perf_counter()
     requested = list(dict.fromkeys(name.upper() for name in DOCUMENT_ID.findall(question)))
     candidate_limit = min(5 * k, 100)
-    if v4:
+    if v5:
+        candidates = documental.rank(index, question, candidate_limit)
+    elif v4:
         parts, _ = conversational_v4.requests_for(question)
         rankings = []
         for part in parts:
@@ -213,6 +222,8 @@ def answer_demo(index, question, provider='local', k=5, documental=True, model=N
         candidates = iter(list(islice(diversify_requests(index, question, candidate_limit), candidate_limit)))
     else:
         candidates = iter(index.search(topical_query(question) if converse else question, candidate_limit))
+    if v5:
+        candidates = iter(list(islice(candidates, candidate_limit)))
     timings['retrieve'] = (perf_counter() - stage) * 1000
     stage = perf_counter()
     hits, seen = [], set()
@@ -263,7 +274,7 @@ def answer_demo(index, question, provider='local', k=5, documental=True, model=N
         for number, hit in enumerate(hits, 1)
     ]
     result['exposed_ids'] = [h['chunk_id'] for h in hits]
-    draft_question, uncovered = supported_requests(question, hits) if converse and not (v3 or v4) else (question, False)
+    draft_question, uncovered = supported_requests(question, hits) if converse and not (v3 or v4 or v5) else (question, False)
     timings['context'] = (perf_counter() - stage) * 1000
     if converse:
         stage = perf_counter()
@@ -277,9 +288,13 @@ def answer_demo(index, question, provider='local', k=5, documental=True, model=N
             result['ollama_calls'] += 1
             return generated
 
-        if v4:
+        if v4 or v5:
             audit = {} if audit_coverage else None
-            composed = conversational_v4.compose(timed_generation, draft_question, hits, context, model, audit=audit)
+            if v5:
+                composed = conversational_v5.compose(timed_generation, draft_question, hits, context, model,
+                                                     audit=audit, review_policy=review_policy)
+            else:
+                composed = conversational_v4.compose(timed_generation, draft_question, hits, context, model, audit=audit)
             if audit is not None:
                 result['cobertura_diagnostico'] = audit
         else:
