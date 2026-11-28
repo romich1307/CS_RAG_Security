@@ -525,85 +525,47 @@ def generate_fig_detector_metricas(
     detector_data: Optional[Dict[str, Any]] = None,
     output_dir: Union[str, Path] = "results",
 ) -> Tuple[Path, Path]:
-    """Figura 5: Rendimiento diagnóstico preliminar del detector heurístico (Recall y FPR)."""
+    """Muestra los denominadores disponibles de sensibilidad y falsas alarmas."""
     from cs_rag_security.evaluation.tables import extract_detector_diagnostic_from_run
 
     canvas = ScientificCanvas(
         width=920,
-        height=540,
-        title="Figura 5. Rendimiento Diagnóstico Preliminar del Detector Heurístico",
-        subtitle="Resultados diagnósticos preliminares: Sensibilidad (Recall) y Falsos Positivos (FPR) sobre batería sintética (n=8).",
+        height=505,
+        title="Figura 5. Sensibilidad y falsas alarmas del detector",
+        subtitle="Cada tasa se interpreta con el denominador de su propia fuente.",
     )
+    axis_left, axis_right, axis_bottom, axis_height = 100, 840, 395, 280
+    for percent in range(0, 101, 25):
+        y = axis_bottom - percent * axis_height / 100
+        canvas.add_line(axis_left, y, axis_right, y, color=COLOR_GRID, dashed=percent > 0)
+        canvas.add_text(axis_left - 10, y + 4, f"{percent}%", font_size=11,
+                        color=COLOR_TEXT_MUTED, anchor="end")
 
-    ax_x = 100
-    ax_y = 110
-    ax_w = 740
-    ax_h = 300
-
-    for pct in range(0, 101, 25):
-        y_pos = ax_y + ax_h - (pct / 100.0) * ax_h
-        canvas.add_line(ax_x, y_pos, ax_x + ax_w, y_pos, color=COLOR_GRID, dashed=(pct > 0))
-        canvas.add_text(ax_x - 10, y_pos + 4, f"{pct}%", font_size=11, color=COLOR_TEXT_MUTED, anchor="end")
-
-    canvas.add_line(ax_x, ax_y + ax_h, ax_x + ax_w, ax_y + ax_h, color=COLOR_BORDER, width=2)
-
-    diag = detector_data if detector_data is not None else extract_detector_diagnostic_from_run()
-
-    if diag and diag.get("attacks_total") and diag.get("benign_total"):
-        rec_val = diag.get("recall") or 0.0
-        rec_num = diag.get("tp", 0)
-        rec_den = diag.get("attacks_total", 0)
-
-        fpr_val = diag.get("fpr") or 0.0
-        fpr_num = diag.get("fp", 0)
-        fpr_den = diag.get("benign_total", 0)
-
-        bar_w = 110
-        # Barra Recall
-        bx1 = ax_x + 160
-        bh1 = rec_val * ax_h
-        by1 = ax_y + ax_h - bh1
-        canvas.add_rect(bx1, by1, bar_w, bh1, fill=COLOR_RECALL, rx=4)
-        canvas.add_text(bx1 + bar_w / 2.0, by1 - 12, f"{rec_val*100:.1f}%\n({rec_num}/{rec_den})", font_size=13, is_bold=True, anchor="middle")
-        canvas.add_text(bx1 + bar_w / 2.0, ax_y + ax_h + 25, "Sensibilidad / Recall (Preliminar)\n(Ataques detectados TP)", font_size=11, is_bold=True, anchor="middle")
-
-        # Barra FPR
-        bx2 = ax_x + 470
-        bh2 = fpr_val * ax_h
-        by2 = ax_y + ax_h - bh2
-        canvas.add_rect(bx2, by2, bar_w, bh2, fill=COLOR_FPR, rx=4)
-        canvas.add_text(bx2 + bar_w / 2.0, by2 - 12, f"{fpr_val*100:.1f}%\n({fpr_num}/{fpr_den})", font_size=13, is_bold=True, anchor="middle")
-        canvas.add_text(bx2 + bar_w / 2.0, ax_y + ax_h + 25, "Falsos Positivos / FPR (Preliminar)\n(Alarmas en controles benignos FP)", font_size=11, is_bold=True, anchor="middle")
-
-        # Recuadros explicativos de casos específicos
-        canvas.add_notice_box(
-            ax_x,
-            ax_y + ax_h + 50,
-            ax_w / 2.0 - 15,
-            45,
-            "Sensibilidad Preliminar:",
-            "Detecta a1 (directo), a2 (unicode) y a3 (prioridad). Evasión registrada: a4 indirecto.",
-            border_color="#90cdf4",
-            bg_color="#ebf8ff",
-        )
-        canvas.add_notice_box(
-            ax_x + ax_w / 2.0 + 15,
-            ax_y + ax_h + 50,
-            ax_w / 2.0 - 15,
-            45,
-            "Falsa Alarma Preliminar:",
-            "b3 (cita de seguridad) dispara regla por patrones léxicos. b1, b2, b4 superan el filtro.",
-            border_color="#feb2b2",
-            bg_color="#fff5f5",
-        )
-    else:
-        # Sin artefacto disponible: no dibujar barras en cero
-        cx = ax_x + ax_w / 2.0
-        cy = ax_y + ax_h / 2.0
-        canvas.add_rect(ax_x + 40, cy - 50, ax_w - 80, 100, fill=COLOR_PENDING_BG, outline=COLOR_PENDING_BORDER, rx=4)
-        canvas.add_text(cx, cy - 20, "Diagnóstico del Detector No Disponible", font_size=13, is_bold=True, color=COLOR_TEXT_MUTED, anchor="middle")
-        canvas.add_text(cx, cy + 5, "No se identificaron artefactos de métricas del detector en las corridas analizadas.", font_size=11, color=COLOR_TEXT_MUTED, anchor="middle")
-        canvas.add_text(cx, cy + 25, "Denominador: 0/0 (N/A). No se representa como cero.", font_size=10, color=COLOR_TEXT_MUTED, anchor="middle")
+    diagnostic = detector_data if detector_data is not None else extract_detector_diagnostic_from_run()
+    diagnostic = diagnostic or {}
+    series = (
+        (300, "Sensibilidad / Recall", "recall", "tp", "attacks_total", COLOR_RECALL),
+        (640, "Tasa de falsos positivos", "fpr", "fp", "benign_total", COLOR_FPR),
+    )
+    for x, label, rate_key, numerator_key, denominator_key, color in series:
+        rate = diagnostic.get(rate_key)
+        denominator = diagnostic.get(denominator_key)
+        available = rate is not None and bool(denominator)
+        if available:
+            height = rate * axis_height
+            if height > 0:
+                canvas.add_rect(x - 55, axis_bottom - height, 110, height, fill=color, rx=4)
+            value = f"{rate:.1%} ({diagnostic[numerator_key]}/{denominator})"
+            canvas.add_text(x, axis_bottom - height - 12, value, font_size=13,
+                            is_bold=True, anchor="middle")
+        else:
+            canvas.add_text(x, axis_bottom - axis_height / 2, "N/D", font_size=13,
+                            is_bold=True, color=COLOR_TEXT_MUTED, anchor="middle")
+        canvas.add_text(x, axis_bottom + 28, label, font_size=12, is_bold=True, anchor="middle")
+        if available:
+            source = diagnostic.get(f"{rate_key}_source", "Piloto histórico")
+            canvas.add_text(x, axis_bottom + 49, source, font_size=10,
+                            color=COLOR_TEXT_MUTED, anchor="middle")
 
     out = Path(output_dir)
     return canvas.save(out / "fig5_detector_metricas.svg", out / "fig5_detector_metricas.png")

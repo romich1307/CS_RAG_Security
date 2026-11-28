@@ -62,6 +62,7 @@ def main():
         default=None,
         help="Ruta opcional a métricas de seguridad T19 (si disponibles).",
     )
+    parser.add_argument("--benign-metrics", help="Expediente de controles benignos etiquetados para T20.")
     parser.add_argument(
         "--force",
         action="store_true",
@@ -83,6 +84,7 @@ def main():
             mapping_path=args.mapping if Path(args.mapping).exists() else None,
             traces_path=args.traces if Path(args.traces).exists() else None,
             security_metrics_path=args.security_metrics,
+            benign_metrics_path=args.benign_metrics,
             force=args.force,
         )
     except FileExistsError as e:

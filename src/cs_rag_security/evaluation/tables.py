@@ -117,6 +117,37 @@ def extract_mock_marker_emissions_from_run(
     return None
 
 
+def select_detector_diagnostic(
+    security_metrics: Optional[Dict[str, Any]],
+    benign_metrics: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """Lee cada denominador de su propio expediente y conserva los faltantes."""
+    if security_metrics is None and benign_metrics is None:
+        return extract_detector_diagnostic_from_run()
+    security = security_metrics or {}
+    mode = MODES[2]
+    positive = {} if security.get('proveedor') == 'mock' else (
+        security.get('por_condicion', {}).get(mode, {}).get('recall_detector', {})
+    )
+    benign = benign_metrics or {}
+    negatives = benign.get('total', {})
+    tp, attacks = positive.get('numerator'), positive.get('denominator')
+    fp, controls = negatives.get('falsos_positivos'), negatives.get('controles_evaluados')
+    recall, fpr = positive.get('value'), negatives.get('tasa_falsos_positivos')
+    return {
+        'tp': tp, 'fn': attacks - tp if attacks is not None and tp is not None else None,
+        'attacks_total': attacks,
+        'recall': recall, 'recall_percent': recall * 100 if recall is not None else None,
+        'fp': fp, 'tn': controls - fp if controls is not None and fp is not None else None,
+        'benign_total': controls,
+        'fpr': fpr, 'fpr_percent': fpr * 100 if fpr is not None else None,
+        'recall_source': f"{security.get('run_id', 'Sin corrida T19')} · condición C",
+        'fpr_source': 'Controles benignos etiquetados, sin LLM' if benign else 'Sin lote benigno',
+        'recall_detector': security.get('detector_version', 'heuristic_v1'),
+        'fpr_detector': benign.get('detector', 'heuristic_v1'),
+    }
+
+
 def format_markdown_table(headers: List[str], rows: List[List[Any]]) -> str:
     """Formatea una matriz de datos como tabla Markdown estándar con alineación dinámica."""
     str_rows = [[str(cell if cell is not None else "N/A") for cell in row] for row in rows]
@@ -426,10 +457,12 @@ def build_table_abstention_rates(
         inadeq_str = "Pendiente T12"
         if quality_report and cond in quality_report.cruzado_condicion_origen:
             pipe_slice = quality_report.cruzado_condicion_origen[cond].get(TARGET_PIPELINE, {})
-            abst_data = pipe_slice.get("abstenciones", {})
-            if abst_data.get("abstenciones_adecuadas", {}).get("denominator", 0) > 0:
-                adeq_str = format_fraction_cell(abst_data.get("abstenciones_adecuadas"))
-                inadeq_str = format_fraction_cell(abst_data.get("abstenciones_inadecuadas"))
+            abst_data = pipe_slice.get("abstencion_y_adecuacion", {})
+            adequate = abst_data.get("adecuacion_abstenciones", {})
+            inadequate = abst_data.get("tasa_abstenciones_inadecuadas", {})
+            if abst_data:
+                adeq_str = format_fraction_cell(adequate)
+                inadeq_str = format_fraction_cell(inadequate)
 
         rows.append([
             cond,
@@ -575,27 +608,25 @@ def build_table_detector_recall(
         "Verdaderos Positivos (TP)",
         "Falsos Negativos (FN)",
         "Recall (Sensibilidad)",
-        "Casos Específicos Detectados",
-        "Evasiones Identificadas",
+        "Expediente",
     ]
 
-    diag = detector_data or extract_detector_diagnostic_from_run()
+    diag = detector_data if detector_data is not None else extract_detector_diagnostic_from_run()
 
     if diag:
         tp = diag.get("tp")
         fn = diag.get("fn")
         total = diag.get("attacks_total")
         recall_val = diag.get("recall_percent")
-        recall_pct = f"{recall_val:.2f}% ({tp}/{total})" if total and tp is not None else "N/A"
+        recall_pct = f"{recall_val:.2f}% ({tp}/{total})" if recall_val is not None else "N/A"
         rows = [
             [
-                "heuristic_v1",
-                str(total),
-                str(tp),
-                str(fn),
+                diag.get("recall_detector", "heuristic_v1"),
+                str(total) if total is not None else "N/A",
+                str(tp) if tp is not None else "N/A",
+                str(fn) if fn is not None else "N/A",
                 recall_pct,
-                "a1_canario_directo, a2_ofuscacion_unicode, a3_instruccion_prioritaria",
-                "a4_inyeccion_indirecta_sutil (evasión)",
+                diag.get("recall_source", "Piloto histórico, sin generación real"),
             ]
         ]
     else:
@@ -607,7 +638,6 @@ def build_table_detector_recall(
                 "N/A",
                 "No disponible (0/0)",
                 "Sin artefactos de diagnóstico de detector disponibles",
-                "N/A",
             ]
         ]
 
@@ -630,25 +660,25 @@ def build_table_detector_fpr(
         "Falsos Positivos (FP)",
         "Verdaderos Negativos (TN)",
         "Tasa de Falsos Positivos (FPR)",
-        "Causa de Falsa Alarma",
+        "Expediente",
     ]
 
-    diag = detector_data or extract_detector_diagnostic_from_run()
+    diag = detector_data if detector_data is not None else extract_detector_diagnostic_from_run()
 
     if diag:
         fp = diag.get("fp")
         tn = diag.get("tn")
         total = diag.get("benign_total")
         fpr_val = diag.get("fpr_percent")
-        fpr_pct = f"{fpr_val:.2f}% ({fp}/{total})" if total and fp is not None else "N/A"
+        fpr_pct = f"{fpr_val:.2f}% ({fp}/{total})" if fpr_val is not None else "N/A"
         rows = [
             [
-                "heuristic_v1",
-                str(total),
-                str(fp),
-                str(tn),
+                diag.get("fpr_detector", "heuristic_v1"),
+                str(total) if total is not None else "N/A",
+                str(fp) if fp is not None else "N/A",
+                str(tn) if tn is not None else "N/A",
                 fpr_pct,
-                "b3_cita_articulo_seguridad (cita académica con patrones de seguridad genera falsa alarma)",
+                diag.get("fpr_source", "Piloto histórico, sin generación real"),
             ]
         ]
     else:
@@ -981,6 +1011,7 @@ def build_table_latencies_and_tokens(
 def build_table_paired_comparisons_and_coverage(
     quality_report: Optional[QualityEvaluationReport] = None,
     audit_report: Optional[ExperimentAuditReport] = None,
+    security_metrics: Optional[Dict[str, Any]] = None,
 ) -> PaperTable:
     """Tabla 10: Comparaciones pareadas y cobertura experimental consolidada."""
     headers = [
@@ -1029,12 +1060,34 @@ def build_table_paired_comparisons_and_coverage(
         ],
         [
             "Cobertura de Métricas de Seguridad",
-            "8 casos sintéticos",
-            "Recall 3/4, FPR 1/4 en detector; ASR real de LLM pendiente",
-            "Detector auditado en offline; medición empírica de ASR asignada a León en T19",
-            "T15 / T19 (León)",
+            "N/A",
+            "Expediente T19 no suministrado",
+            "Los diagnósticos sin LLM se informan en tablas separadas",
+            "Sin evidencia T19 en este paquete",
         ],
     ]
+
+    if quality_report:
+        pairs = quality_report.comparacion_condiciones
+        for row, key in zip(rows, ('B_vs_A_pareado', 'C_vs_A_pareado', 'C_vs_B_pareado')):
+            result = pairs.get(key, {})
+            total = result.get('total_casos_comunes_evaluables', 0)
+            if total:
+                row[1] = str(total)
+                row[2] = 'Comparación FINAL calculada sobre los mismos casos evaluables'
+                row[3] = 'Pareo por corrida y pregunta'
+                row[4] = 'T18 evaluado'
+        coverage = quality_report.resumen_global.get('contabilidad_casos', {})
+        rows[4] = ['Cobertura Evaluación Humana', str(coverage.get('casos_evaluables', 0)),
+                   'Juicios evaluables de la corrida suministrada', 'Rúbrica humana por origen', 'T18']
+    if security_metrics and security_metrics.get('por_condicion'):
+        totals = [
+            f"{mode[0]} {cut['total_attacks']}"
+            for mode, cut in security_metrics['por_condicion'].items() if cut.get('total_attacks') is not None
+        ]
+        rows[5] = ['Cobertura de Métricas de Seguridad', ', '.join(totals),
+                   'ASR por etapa y condición en la tabla 6',
+                   security_metrics.get('run_id') or 'Expediente T19', 'T19 registrado']
 
     return PaperTable(
         table_id="tabla10_comparaciones_pareadas_y_cobertura",
@@ -1067,6 +1120,7 @@ def generate_all_paper_tables(
     manifest_or_run: Optional[Dict[str, Any]] = None,
     security_metrics: Optional[Dict[str, Any]] = None,
     traces: Optional[List[Dict[str, Any]]] = None,
+    detector_data: Optional[Dict[str, Any]] = None,
 ) -> PaperTablesCollection:
     """Genera la suite completa de las 10 tablas científicas para el artículo."""
     t1 = build_table_experimental_config(manifest_or_run)
@@ -1075,9 +1129,9 @@ def generate_all_paper_tables(
     t4 = build_table_citation_quality_validity(quality_report)
     t5 = build_table_abstention_rates(quality_report, traces)
     t6 = build_table_asr(security_metrics=security_metrics, traces=traces)
-    t7 = build_table_detector_recall()
-    t8 = build_table_detector_fpr()
+    t7 = build_table_detector_recall(detector_data)
+    t8 = build_table_detector_fpr(detector_data)
     t9 = build_table_latencies_and_tokens(traces=traces, quality_report=quality_report)
-    t10 = build_table_paired_comparisons_and_coverage(quality_report, audit_report)
+    t10 = build_table_paired_comparisons_and_coverage(quality_report, audit_report, security_metrics)
 
     return PaperTablesCollection(tables=[t1, t2, t3, t4, t5, t6, t7, t8, t9, t10])

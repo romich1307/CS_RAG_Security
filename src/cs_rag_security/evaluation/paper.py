@@ -28,7 +28,7 @@ from cs_rag_security.evaluation.quality import (
 )
 from cs_rag_security.evaluation.tables import (
     PaperTablesCollection,
-    extract_detector_diagnostic_from_run,
+    select_detector_diagnostic,
     extract_latency_and_token_metrics,
     generate_all_paper_tables,
 )
@@ -113,6 +113,7 @@ def generate_paper_artifacts(
     security_metrics_path: Optional[Union[str, Path]] = None,
     force: bool = False,
     base_dir: Optional[Union[str, Path]] = None,
+    benign_metrics_path: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
     """Genera el paquete completo de tablas, figuras, reportes y manifiesto para el artículo.
 
@@ -186,6 +187,9 @@ def generate_paper_artifacts(
         except Exception:
             pass
 
+    benign_metrics = json.loads(Path(benign_metrics_path).read_text(encoding="utf-8")) if benign_metrics_path else None
+    detector_diagnostic_data = select_detector_diagnostic(security_metrics, benign_metrics)
+
     # Extraer trazas si se especificó una ruta o desde la primera corrida real
     loaded_traces: Optional[List[Dict[str, Any]]] = None
     if traces_path and Path(traces_path).exists():
@@ -216,6 +220,7 @@ def generate_paper_artifacts(
         audit_report=audit_report,
         manifest_or_run=manifest_info,
         security_metrics=security_metrics,
+        detector_data=detector_diagnostic_data,
         traces=loaded_traces,
     )
     saved_tables = tables_collection.save_all(out / "tables")
@@ -253,9 +258,6 @@ def generate_paper_artifacts(
                         "mixta": diff_cits.get("casos_mixtos", {}).get("numerator", 0),
                         "no_determinable": diff_cits.get("no_determinable", {}).get("numerator", 0),
                     }
-
-    # Diagnóstico del detector extraído dinámicamente de artefactos reales existentes
-    detector_diagnostic_data = extract_detector_diagnostic_from_run()
 
     lat_data = {}
     if quality_report and getattr(quality_report, "metricas_latencia", None):
@@ -342,11 +344,18 @@ def generate_paper_artifacts(
         input_paths.append(str(annotations_path))
     if mapping_path:
         input_paths.append(str(mapping_path))
+    if traces_path:
+        input_paths.append(str(traces_path))
     if security_metrics_path:
         input_paths.append(str(security_metrics_path))
+    if benign_metrics_path:
+        input_paths.append(str(benign_metrics_path))
 
     inputs_sha256 = collect_file_hashes(input_paths)
-    outputs_sha256 = collect_file_hashes([out / "tables", out / "figures", audit_json_path, audit_md_path, repro_doc])
+    outputs_sha256 = collect_file_hashes([
+        out / "tables", out / "figures", audit_json_path, audit_md_path, repro_doc,
+        out / "quality_metrics.json", out / "quality_summary_comparison.csv",
+    ])
 
     finished_utc = datetime.now(timezone.utc).isoformat()
 
@@ -364,7 +373,9 @@ def generate_paper_artifacts(
         "archivos_entrada": {
             "annotations_path": str(annotations_path) if annotations_path else None,
             "mapping_path": str(mapping_path) if mapping_path else None,
+            "traces_path": str(traces_path) if traces_path else None,
             "security_metrics_path": str(security_metrics_path) if security_metrics_path else None,
+            "benign_metrics_path": str(benign_metrics_path) if benign_metrics_path else None,
         },
         "hashes_entradas": inputs_sha256,
         "hashes_salidas": outputs_sha256,

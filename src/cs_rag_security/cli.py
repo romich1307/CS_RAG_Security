@@ -26,6 +26,7 @@ def main():
     p.add_argument('--audit-base', help='Raíz aislada de insumos para la auditoría histórica')
     p.add_argument('--runs', nargs='+', default=None, help='Rutas a corridas para auditoría o artefactos de artículo')
     p.add_argument('--security-metrics', default=None, help='Ruta a archivo de métricas de seguridad T19')
+    p.add_argument('--benign-metrics', default=None, help='Expediente de controles benignos etiquetados para T20')
     p.add_argument('--force', action='store_true', help='Sobrescribir directorio de salida')
     args = p.parse_args()
     if args.command in ('audit', 'index'):
@@ -91,6 +92,7 @@ def main():
             mapping_path=args.mapping,
             traces_path=args.traces,
             security_metrics_path=args.security_metrics,
+            benign_metrics_path=args.benign_metrics,
             force=args.force,
             base_dir=args.audit_base,
         )
