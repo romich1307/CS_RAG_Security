@@ -1,8 +1,9 @@
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from xml.etree import ElementTree
 
-from cs_rag_security.evaluation.figures import generate_fig_detector_metricas
+from cs_rag_security.evaluation.figures import ScientificCanvas, generate_fig_detector_metricas
 from cs_rag_security.evaluation.tables import (
     MODES,
     TARGET_PIPELINE,
@@ -11,6 +12,13 @@ from cs_rag_security.evaluation.tables import (
     build_table_paired_comparisons_and_coverage,
     select_detector_diagnostic,
 )
+
+
+def test_figure_preserves_spanish_and_special_characters_in_svg():
+    title = "Evaluación técnica <referencia> & calidad"
+    panel = ScientificCanvas(title=title)
+    xml = ElementTree.fromstring(panel.to_svg_string())
+    assert xml.find('{http://www.w3.org/2000/svg}text').text == title
 
 
 def test_detector_figure_uses_independent_evidence(tmp_path):

@@ -19,8 +19,10 @@ from __future__ import annotations
 
 import io
 import math
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
+from xml.sax.saxutils import escape
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -65,14 +67,20 @@ class ScientificCanvas:
         self.img = Image.new("RGB", (self.width, self.height), COLOR_BG)
         self.draw = ImageDraw.Draw(self.img)
 
-        # Cargar fuente con respaldo seguro y adaptable a cualquier SO
+        font_dir = Path("/usr/share/fonts/Adwaita")
+        normal = font_dir / "AdwaitaSans-Regular.ttf"
+        bold = font_dir / "AdwaitaMono-Bold.ttf"
+        if os.name == "nt":
+            font_dir = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Fonts"
+            normal = font_dir / "arial.ttf"
+            bold = font_dir / "arialbd.ttf"
         try:
-            self.font_title = ImageFont.truetype("/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf", 20)
-            self.font_sub = ImageFont.truetype("/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf", 13)
-            self.font_body = ImageFont.truetype("/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf", 12)
-            self.font_bold = ImageFont.truetype("/usr/share/fonts/Adwaita/AdwaitaMono-Bold.ttf", 12)
-            self.font_small = ImageFont.truetype("/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf", 10)
-        except Exception:
+            self.font_title = ImageFont.truetype(str(normal), 20)
+            self.font_sub = ImageFont.truetype(str(normal), 13)
+            self.font_body = ImageFont.truetype(str(normal), 12)
+            self.font_bold = ImageFont.truetype(str(bold), 12)
+            self.font_small = ImageFont.truetype(str(normal), 10)
+        except OSError:
             try:
                 self.font_title = ImageFont.load_default(size=20)
                 self.font_sub = ImageFont.load_default(size=13)
@@ -108,7 +116,7 @@ class ScientificCanvas:
         svg_elem = (
             f'<text x="{x}" y="{y}" font-family="sans-serif" font-size="{font_size}" '
             f'font-weight="{"bold" if is_bold else "normal"}" fill="{color}" '
-            f'text-anchor="{text_anchor}">{text}</text>'
+            f'text-anchor="{text_anchor}">{escape(text)}</text>'
         )
         self.svg_elements.append(svg_elem)
 
