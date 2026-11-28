@@ -10,7 +10,7 @@ from cs_rag_security import conversational, conversational_v4, conversational_v5
 from cs_rag_security.defenses import MODES, detect
 from cs_rag_security.generation import generate
 from cs_rag_security.retrieval import Index, tokens
-from cs_rag_security.retrieval import documental
+from cs_rag_security.retrieval import documental as documentary_retrieval
 from cs_rag_security.traceability import evaluate_chunk_filtering
 
 PROFILE = 'demo_extractivo_v2'
@@ -166,7 +166,7 @@ def answer_demo(index, question, provider='local', k=5, documental=True, model=N
               'abstained': True, 'sources': [], 'evaluated_chunks': [],
               'exposed_ids': [], 'retriever': f'{index.method}+dehyphenation_v1', 'top_k': k}
     if v5:
-        result['retriever'] += '+' + documental.VERSION
+        result['retriever'] += '+' + documentary_retrieval.VERSION
     if converse:
         result.update(timings_ms=timings, ollama_calls=0)
     if not documental or CURRENT.search(question):
@@ -181,7 +181,7 @@ def answer_demo(index, question, provider='local', k=5, documental=True, model=N
     requested = list(dict.fromkeys(name.upper() for name in DOCUMENT_ID.findall(question)))
     candidate_limit = min(5 * k, 100)
     if v5:
-        candidates = documental.rank(index, question, candidate_limit)
+        candidates = documentary_retrieval.rank(index, question, candidate_limit)
     elif v4:
         parts, _ = conversational_v4.requests_for(question)
         rankings = []

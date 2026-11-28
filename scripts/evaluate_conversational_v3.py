@@ -59,7 +59,7 @@ def raw_view(raw):
         return raw, ''
 
 
-def evaluate(case, version, index, phase):
+def evaluate(case, version, index, phase, *, review_policy='selectiva'):
     calls, exposed = [], []
     generate = demo.generate
 
@@ -89,7 +89,7 @@ def evaluate(case, version, index, phase):
     try:
         with patch.object(demo, 'generate', capture):
             result = demo.answer_demo(index, case['pregunta'], model=MODEL, converse=True, version=version,
-                                      audit_coverage=True)
+                                      audit_coverage=True, review_policy=review_policy)
     except (OSError, ValueError) as exc:
         result = {'error': type(exc).__name__}
     return {'case': case['id'], 'version': version, 'result': result, 'calls': calls,
@@ -106,9 +106,9 @@ def csv_export(path, fields, rows):
                 ('=', '+', '-', '@')) else v for k, v in row.items()})
 
 
-def summarize(cases, rows):
+def summarize(cases, rows, *, versions=(2, 3)):
     summary = {}
-    for version in (2, 3):
+    for version in versions:
         arm = [row for row in rows if row['version'] == version]
         successful = [row for row in arm if 'error' not in row['result']]
         latency = sorted(row['seconds'] for row in successful)

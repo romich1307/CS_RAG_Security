@@ -15,7 +15,9 @@ FOCUSED = re.compile(
 )
 DRAFT = (
     'Responde a cada petición seleccionando un extracto literal y continuo del pasaje, no lo parafrasees. '
-    'Si hay un encabezado seguido de una lista, selecciona solo la categoría solicitada y sus elementos. '
+    'Copia el tramo suficiente más breve, entre tres y sesenta palabras. Omite encabezados, motivos y pies de página. '
+    'En una lista copia solo la categoría solicitada. Si sigue en otra página, selecciona un extracto por página. '
+    'Si la pregunta pide qué se aprobó o modificó, prefiere la parte resolutiva sobre el relato previo. '
     'No confundas el motivo o ámbito de aplicación con la regla pedida. Para varias fuentes, usa '
     'un extracto por cada fuente necesaria. Incluye la condición o excepción indispensable. '
     'Devuelve solo extractos que contesten directamente; si no hay evidencia, omite esa petición. '
@@ -51,7 +53,9 @@ def anchored_excerpt(quote, passage):
         opener = source[:first].rstrip()[-1]
         if excerpt.endswith('»' if opener == '«' else '"'):
             excerpt = opener + excerpt
-    return excerpt if substantive(excerpt) and not detect(excerpt)['suspicious'] else None
+    if (not substantive(excerpt) and len(wanted) < 4) or excerpt.endswith(':'):
+        return None
+    return excerpt if not detect(excerpt)['suspicious'] else None
 
 
 def verified_excerpts(raw, hits, parts, limit):
