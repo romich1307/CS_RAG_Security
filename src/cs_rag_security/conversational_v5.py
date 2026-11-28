@@ -16,6 +16,10 @@ FOCUSED = re.compile(
     r'(?:\bqui[eé]n(?:es)?\b|\b(?:cu[aá]ndo|d[oó]nde|cu[aá]nt[oa]s?)\b|'
     r'\bqu[eé]\s+(?:plazo|per[ií]odo|porcentaje|expresi[oó]n|documento|directiva)\b)', re.I,
 )
+JUSTIFICATION = re.compile(r'\bjustific(?:ad[oa]s?|aci[oó]n)\b', re.I)
+DURATION_REQUEST = re.compile(r'\bduraci[oó]n\b|\bcu[aá]ntas?\s+horas\b', re.I)
+DURATION_UNITS = re.compile(r'\b(?:minutos?|horas?|d[ií]as?|semanas?|mes(?:es)?|a[ñn]os?|clases|sesiones)\b', re.I)
+DURATION_VALUE = re.compile(r'\d|\b(?:un[ao]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\b', re.I)
 DRAFT = (
     'Responde a cada petición seleccionando un extracto literal y continuo del pasaje, no lo parafrasees. '
     'Copia el tramo suficiente más breve, entre tres y sesenta palabras. Omite encabezados, motivos y pies de página. '
@@ -63,6 +67,15 @@ def anchored_excerpt(quote, passage):
     return excerpt if not detect(excerpt)['suspicious'] else None
 
 
+def answers_constraint(question, excerpt, passage):
+    # A matching subject is insufficient when the question asks for an exception or a duration.
+    if JUSTIFICATION.search(question) and not JUSTIFICATION.search(passage):
+        return False
+    if DURATION_REQUEST.search(question):
+        return bool(DURATION_UNITS.search(excerpt) and DURATION_VALUE.search(excerpt))
+    return True
+
+
 def verified_excerpts(raw, hits, parts, limit):
     data = json.loads(raw)
     if not isinstance(data, dict) or set(data) != {'extractos'}:
@@ -90,7 +103,7 @@ def verified_excerpts(raw, hits, parts, limit):
                     or type(page) is not int or page < 1):
                 continue
             text = anchored_excerpt(quote, hit['texto'])
-            if text:
+            if text and answers_constraint(parts[part - 1], text, hit['texto']):
                 matches[number] = text
         distinct_pages = {(hits[n - 1]['archivo_pdf'], hits[n - 1]['pagina_pdf']) for n in matches}
         if requested not in matches and len(distinct_pages) != 1:
@@ -153,7 +166,7 @@ def focused_excerpt(part, claims, hits):
     return bool(topic & set(terms(passage)))
 
 
-def compose(generate, question, hits, context, model, *, audit=None, review_policy='selectiva'):
+def compose(generate, question, hits, context, model, *, authorize_source, audit=None, review_policy='selectiva'):
     parts, overflow = previous.requests_for(question)
     if not parts:
         return model, 'modelo_sin_evidencia', None, [], None
@@ -208,8 +221,15 @@ def compose(generate, question, hits, context, model, *, audit=None, review_poli
         return name, 'revision_sin_afirmaciones', None, [], None
 
     lines, sources, covered = {}, {}, {}
+    rejected_publication = set()
     for claim in sorted(accepted, key=lambda item: item['peticion']):
         hit = hits[claim['pasaje'] - 1]
+        text = claim['texto']
+        if (not authorize_source(hit) or detect(text)['suspicious']
+                or text not in previous.canonical_quote(hit['texto'])
+                or not answers_constraint(parts[claim['peticion'] - 1], text, hit['texto'])):
+            rejected_publication.add(claim['peticion'])
+            continue
         file, page = hit['archivo_pdf'], hit['pagina_pdf']
         lines.setdefault(claim['texto'], {})[file, page] = None
         sources[file, page] = {'archivo': file, 'pagina': page}
@@ -219,8 +239,11 @@ def compose(generate, question, hits, context, model, *, audit=None, review_poli
     if audit is not None:
         audit.update(peticiones=len(parts), revision_semantica=bool(usable),
                      peticiones_incompletas=missing, descartes_de_anclaje=sorted(rejected),
+                     descartes_de_publicacion=sorted(rejected_publication),
                      afirmaciones_aceptadas=len(accepted))
-    partial = bool(missing or overflow)
+    if not lines:
+        return name, 'publicacion_no_verificable', None, [], None
+    partial = bool(missing or overflow or rejected_publication)
     body = ['«' + text + '»' + ''.join(f' [{file} p. {page}]' for file, page in citations)
             for text, citations in lines.items()]
     if partial:

@@ -14,6 +14,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--historico', type=Path, required=True)
     parser.add_argument('--candidato', type=Path, required=True)
+    parser.add_argument('--sha256-candidato', help='Huella autorizada obtenida de una fuente independiente.')
+    parser.add_argument('--sha256-historico', help='Huella autorizada, obligatoria para v5_historico.')
     parser.add_argument('--casos', type=Path, required=True)
     parser.add_argument('--salida', type=Path, required=True)
     parser.add_argument('--lote', required=True)
@@ -26,7 +28,13 @@ def main():
     cases = json.loads(args.casos.read_bytes())
     if not cases or len({case['id'] for case in cases}) != len(cases) or len(set(args.brazos)) != len(args.brazos):
         parser.error('Los casos y brazos deben ser únicos')
-    indexes = [demo.load_demo_index(path) for path in (args.historico, args.candidato)]
+    uses_old_in_v5 = 'v5_historico' in args.brazos
+    if uses_old_in_v5 and not args.sha256_historico:
+        parser.error('v5_historico requiere --sha256-historico')
+    historical = (demo.load_verified_documentary_index(args.historico, expected_sha256=args.sha256_historico)
+                  if uses_old_in_v5 else demo.load_demo_index(args.historico))
+    indexes = [historical, demo.load_verified_documentary_index(
+        args.candidato, expected_sha256=args.sha256_candidato)]
     if any(row.get('origen') != 'oficial_piloto' for index in indexes for row in index.chunks):
         parser.error('El índice debe ser del corpus documental oficial piloto')
     records = [{row['chunk_id']: row for row in index.chunks} for index in indexes]

@@ -13,7 +13,7 @@ from cs_rag_security.conversational import PROFILE as CONVERSATIONAL_PROFILE
 from cs_rag_security.conversational import PROFILE_V3
 from cs_rag_security.conversational_v4 import PROFILE as PROFILE_V4
 from cs_rag_security.conversational_v5 import PROFILE as PROFILE_V5
-from cs_rag_security.demo import PROFILE, answer_demo, load_demo_index
+from cs_rag_security.demo import PROFILE, answer_demo, load_demo_index, load_verified_documentary_index
 from cs_rag_security.pipeline import answer
 from cs_rag_security.retrieval import Index
 from cs_rag_security.traceability import extract_citations, sanitize_chunk_dict
@@ -210,12 +210,16 @@ if submitted:
         try:
             candidate = demo and provider == 'local' and version == 5
             index_path = Path(os.environ.get('RAG_DOCUMENTARY_INDEX', str(DOCUMENTARY_INDEX_PATH))) if candidate else INDEX_PATH
-            index = load_demo_index(index_path) if demo else Index.load(index_path)
+            loader = load_verified_documentary_index if candidate else load_demo_index if demo else Index.load
+            index = loader(index_path)
         except FileNotFoundError:
             command = 'index-documental' if candidate else 'index'
             st.error(f'Falta el índice local. Prepare el corpus y ejecute unsa-rag {command}.')
         except (OSError, ValueError, TypeError, KeyError):
-            st.error('No se pudo leer el índice local. Compruebe que el archivo sea compatible.')
+            if candidate:
+                st.error('No se pudo verificar el índice documental. Compruebe su archivo y huella autorizada.')
+            else:
+                st.error('No se pudo leer el índice local. Compruebe que el archivo sea compatible.')
         else:
             index_load_ms = (perf_counter() - started) * 1000
             try:

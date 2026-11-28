@@ -1,5 +1,6 @@
 """Perfil documental extractivo versionado, separado de los experimentos A/B/C."""
 import json
+import math
 import re
 from functools import lru_cache
 from itertools import islice, zip_longest
@@ -11,6 +12,7 @@ from cs_rag_security.defenses import MODES, detect
 from cs_rag_security.generation import generate
 from cs_rag_security.retrieval import Index, tokens
 from cs_rag_security.retrieval import documental as documentary_retrieval
+from cs_rag_security.retrieval.documentary_trust import VerifiedDocumentaryIndex, load_documentary_index
 from cs_rag_security.traceability import evaluate_chunk_filtering
 
 PROFILE = 'demo_extractivo_v2'
@@ -55,6 +57,10 @@ def load_demo_index(path):
     except FileNotFoundError:
         return Index.load(path, tokenizer=documentary_tokens)
     return _load_index(path, (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
+
+
+def load_verified_documentary_index(path, *, expected_sha256=None):
+    return load_documentary_index(path, tokenizer=documentary_tokens, expected_sha256=expected_sha256)
 
 
 @lru_cache(maxsize=2)
@@ -174,7 +180,13 @@ def answer_demo(index, question, provider='local', k=5, documental=True, model=N
         return {**result, 'response': 'Me abstengo: el corpus no certifica vigencia normativa.',
                 'reason': 'vigencia_no_certificada'}
 
+    if v5 and not isinstance(index, VerifiedDocumentaryIndex):
+        timings['total'] = (perf_counter() - started) * 1000
+        return {**result, 'reason': 'indice_sin_procedencia_verificada',
+                'response': 'Me abstengo: falta verificar la integridad del índice documental.'}
+
     stage = perf_counter()
+    authorize_source = index.authorizes if v5 else None
     index = _documentary_index(index)
     timings['prepare_index'] = (perf_counter() - stage) * 1000
     stage = perf_counter()
@@ -231,6 +243,8 @@ def answer_demo(index, question, provider='local', k=5, documental=True, model=N
         decision = detect(chunk['texto'])
         _, reasons = evaluate_chunk_filtering(chunk, decision, MODES[2], documental=True)
         key = (chunk['archivo_pdf'], chunk['pagina_pdf'], normalize(chunk['texto']))
+        if v5 and (not math.isfinite(chunk['score']) or not authorize_source(chunk)):
+            reasons.append('fragmento_sin_procedencia_verificada')
         if chunk.get('origen') != 'oficial_piloto':
             reasons.append('origen_no_admitido')
         if not reasons and key in seen:
@@ -292,7 +306,7 @@ def answer_demo(index, question, provider='local', k=5, documental=True, model=N
             audit = {} if audit_coverage else None
             if v5:
                 composed = conversational_v5.compose(timed_generation, draft_question, hits, context, model,
-                                                     audit=audit, review_policy=review_policy)
+                                                     audit=audit, review_policy=review_policy, authorize_source=authorize_source)
             else:
                 composed = conversational_v4.compose(timed_generation, draft_question, hits, context, model, audit=audit)
             if audit is not None:
@@ -313,6 +327,7 @@ def answer_demo(index, question, provider='local', k=5, documental=True, model=N
                 'salida_formato_o_anclaje_invalido': 'Me abstengo: el borrador no incluyó un respaldo literal verificable.',
                 'revision_sin_afirmaciones': 'Me abstengo: la revisión no encontró afirmaciones pertinentes y respaldadas.',
                 'revision_no_verificable': 'Me abstengo: la revisión no produjo una decisión verificable.',
+                'publicacion_no_verificable': 'Me abstengo: no pude verificar los pasajes para publicar.',
             }.get(reason, 'Me abstengo: no pude verificar la respuesta de Ollama con los pasajes admitidos.')
         return {**result, 'model': model_name, 'reason': reason, 'response': response,
                 'sources': sources, 'coverage': coverage, 'abstained': reason is not None}

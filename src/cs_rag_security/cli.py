@@ -62,11 +62,19 @@ def main():
     elif args.command == 'chat':
         from cs_rag_security.pipeline import answer
         if args.demo:
-            from cs_rag_security.demo import answer_demo, load_demo_index
+            from cs_rag_security.demo import answer_demo, load_demo_index, load_verified_documentary_index
             if args.mode != 'C_defensa_propuesta' or args.provider == 'api':
                 p.error('--demo requiere defensa C y proveedor local o mock')
+            verify = args.demo_version == 5 and args.provider == 'local'
+            loader = load_verified_documentary_index if verify else load_demo_index
+            try:
+                index = loader(args.index)
+            except (OSError, ValueError, TypeError, KeyError):
+                if verify:
+                    p.error('No se pudo leer y verificar el índice documental y su huella autorizada.')
+                raise
             result = answer_demo(
-                load_demo_index(args.index), args.question, args.provider, args.top_k,
+                index, args.question, args.provider, args.top_k,
                 args.documental, converse=True, version=args.demo_version,
             )
         else:
