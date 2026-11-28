@@ -59,3 +59,38 @@ def test_candidate_filters_pending_ocr_and_reuses_literal_and_citation(monkeypat
     assert len(attempts) == 1 and not result['abstained']
     assert result['coverage'] == 'completa' and '[RCU-9999-2020.pdf p. 3]' in result['response']
     assert any('ocr_revision_pendiente' in h['discard_reasons'] for h in result['evaluated_chunks'])
+
+
+def test_closed_list_continuation_excludes_other_category_and_keeps_both_citations(monkeypatch):
+    chunks = normative_chunks([
+        page(2, 'Art. 12. Clasificación: a) Según el lugar: • Aula b) Según el horario: • Mañana'),
+        page(3, '• Tarde • Noche c) Según el servicio: • Biblioteca'),
+    ])
+    def generate(*args, **kwargs):
+        return {'text': '{"extractos":[]}', 'metadata': {'model': 'fixture'}}
+    monkeypatch.setattr(demo, 'generate', generate)
+    result = demo.answer_demo(Index(chunks), '¿Qué opciones existen según el horario?', converse=True, version=5)
+    assert result['coverage'] == 'completa'
+    assert 'Mañana' in result['response'] and 'Noche' in result['response']
+    assert 'Biblioteca' not in result['response'] and 'Aula' not in result['response']
+    assert [source['pagina'] for source in result['sources']] == [2, 3]
+
+
+def test_streamlit_v5_uses_separate_documentary_index(monkeypatch, tmp_path):
+    from streamlit.testing.v1 import AppTest
+    index = tmp_path / 'version_documental.json'
+    Index(normative_chunks([page(4, 'La comisión escolar analiza solicitudes recibidas durante el semestre.')])).save(index, {})
+    monkeypatch.setenv('RAG_DOCUMENTARY_INDEX', str(index))
+    def generate(*args, **kwargs):
+        return {'text': '{"extractos":[{"peticion":1,"pasaje":1,"extracto":"La comisión escolar analiza solicitudes recibidas durante el semestre"}]}',
+                'metadata': {'model': 'fixture'}}
+    monkeypatch.setattr(demo, 'generate', generate)
+    app = AppTest.from_file('app/streamlit_app.py').run()
+    app.selectbox(key='proveedor').select('local').run()
+    version = next(field for field in app.selectbox if field.label == 'Versión conversacional')
+    version.set_value(5)
+    app.text_input[0].set_value('¿Quién analiza las solicitudes recibidas durante el semestre?')
+    app.button[0].click().run()
+    assert not app.exception and not app.error
+    assert any('demo_conversacional_v5' in elem.value for elem in app.caption)
+    assert '[RCU-9999-2020.pdf p. 4]' in app.text[0].value
