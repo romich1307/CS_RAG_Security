@@ -107,7 +107,7 @@ def verified_review(raw, claims, parts):
     return [claims[n - 1] for n in review['aceptadas']], set(review['completas'])
 
 
-def compose(generate, question, hits, context, model):
+def compose(generate, question, hits, context, model, *, audit=None):
     parts, overflow = requests_for(question)
     if not parts:
         return model, 'modelo_sin_evidencia', None, [], None
@@ -130,6 +130,9 @@ def compose(generate, question, hits, context, model):
         return name, 'salida_formato_o_anclaje_invalido', None, [], None
     if not claims:
         return name, 'modelo_sin_evidencia', None, [], None
+    if audit is not None:
+        audit.update(peticiones=len(parts), limite_superado=overflow, anclajes_aceptados=len(claims),
+                     descartes_de_anclaje=lost)
 
     selected = dict.fromkeys(c['pasaje'] for c in claims)
     review = request(generate, REVIEW, {
@@ -153,10 +156,15 @@ def compose(generate, question, hits, context, model):
         lines.setdefault(key, {})[file, page] = None
         sources[file, page] = {'archivo': file, 'pagina': page}
         covered.setdefault(claim['peticion'], set()).add(hit.get('documento_id'))
-    missing = [
+    structural_missing = [
         n for n, part in enumerate(parts, 1)
-        if n not in complete or n not in covered or not documents(part).issubset(covered[n])
+        if n not in covered or not documents(part).issubset(covered[n])
     ]
+    reviewer_missing = [n for n in range(1, len(parts) + 1) if n not in complete]
+    missing = sorted(set(structural_missing + reviewer_missing))
+    if audit is not None:
+        audit.update(afirmaciones_aceptadas=len(accepted), completas_por_revisor=sorted(complete),
+                     incompletas_por_estructura=structural_missing, incompletas_por_revisor=reviewer_missing)
     partial = bool(missing or overflow or lost)
     body = [text + ''.join(f' [{file} p. {page}]' for file, page in citations)
             for (_, text), citations in lines.items()]

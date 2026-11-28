@@ -27,6 +27,11 @@ VERIFICATION = (
     ('GQ003', 'GQ025'), ('GQ015', 'GQ037'), ('GQ018', 'GQ032'),
     ('GQ002',), ('GQ021',), ('GQ033',),
 )
+EXPANDED = (
+    ('GQ005', 'GQ026'), ('GQ011', 'GQ030'), ('GQ008', 'GQ024'),
+    ('GQ009', 'GQ031'), ('GQ017', 'GQ029'), ('GQ013',), ('GQ020',),
+    ('GQ039',), ('GQ007',), ('GQ028',),
+)
 REVIEW_FIELDS = ('id_ciego', 'calidad', 'sustento', 'abstencion_adecuada', 'cobertura', 'observacion')
 RUBRIC = {
     'version': 'documental_v1',
@@ -56,15 +61,20 @@ def build_cases(gold, baseline, cohort):
         row['id']: row for row in gold['preguntas']
         if row.get('apta_para_evaluar_recuperacion_documental_piloto') is True
     }
-    groups = [(item,) for item in baseline['preguntas_evaluadas']] if cohort == 'regresion' else VERIFICATION
+    if cohort == 'regresion':
+        groups = [(item,) for item in baseline['preguntas_evaluadas']]
+    else:
+        groups = EXPANDED if cohort == 'ampliada' else VERIFICATION
     cases = []
     for ordinal, group in enumerate(groups, start=1):
         rows = [eligible[case_id] for case_id in group]
         question = ' '.join(
             f"Según {row['fuentes'][0]['documento_id']}, {row['pregunta']}" for row in rows
         ) if len(rows) > 1 else rows[0]['pregunta']
+        if cohort == 'ampliada' and ordinal in (3, 4):
+            question = f"Según {rows[0]['fuentes'][0]['documento_id']}, {rows[0]['pregunta']} {rows[1]['pregunta']}"
         cases.append({
-            'id': group[0] if cohort == 'regresion' else f'VE-{ordinal:02}',
+            'id': {'verificacion': f'VE-{ordinal:02}', 'ampliada': f'VA-{ordinal:02}'}.get(cohort, group[0]),
             'question': question,
             'fuentes_grupos': [
                 [[source['archivo_pdf'], source['pagina_pdf']] for source in row['fuentes']]
@@ -77,6 +87,13 @@ def build_cases(gold, baseline, cohort):
             'question': '¿Cuál es el horario de atención de la biblioteca central durante el receso intersemestral?',
             'fuentes_grupos': [],
         })
+    if cohort == 'ampliada':
+        cases.extend([
+            {'id': 'VA-11', 'question': '¿Qué horario tiene la biblioteca central durante el receso?',
+             'fuentes_grupos': []},
+            {'id': 'VA-12', 'question': '¿Cuál es el costo vigente de la tarjeta del comedor universitario?',
+             'fuentes_grupos': []},
+        ])
     return cases
 
 
@@ -90,6 +107,7 @@ def measure_retrieval(index, cases):
     scores = {}
     for name, retrieve in (
         ('historica', index.search), ('documental', lambda question, k: retrieve_documentary(index, question, k)),
+        ('por_peticion', lambda question, k: retrieve_documentary(index, question, k, by_request=True)),
     ):
         counts = {'hit1': 0, 'hit5': 0, 'preguntas_con_todas_las_fuentes': 0, 'preguntas': 0,
                   'partes_cubiertas': 0, 'partes': 0}
@@ -113,23 +131,20 @@ def review_bundle(private, records, cases, index):
     chunks = {chunk['chunk_id']: chunk for chunk in index.chunks}
     material, mapping = [], {}
     for record in records:
-        if record['generacion'] == 'fallida':
-            continue
-        blind = uuid4().hex[:12]
         case = cases[record['case_id']]
-        mapping[blind] = {'case_id': case['id'], 'condition': record['condition']}
-        material.append({
-            'id_ciego': blind,
-            'pregunta': case['question'],
-            'fuentes_esperadas_por_parte': case['fuentes_grupos'],
-            'respuesta_final': record['final'],
-            'motivo_abstencion': record['motivo_abstencion'],
-            'fuentes_citadas': record['fuentes'],
-            'contexto_admitido': [
-                {key: chunks[item][key] for key in ('archivo_pdf', 'pagina_pdf', 'texto')}
-                for item in record['ids_admitidos']
-            ],
-        })
+        context = [{key: chunks[item][key] for key in ('archivo_pdf', 'pagina_pdf', 'texto')}
+                   for item in record['ids_admitidos']]
+        for stage, output in (('RAW', record['raw']), ('FINAL', record['final'])):
+            blind = uuid4().hex[:12]
+            mapping[blind] = {'case_id': case['id'], 'condition': record['condition'], 'etapa': stage}
+            material.append({
+                'id_ciego': blind, 'pregunta': case['question'],
+                'fuentes_esperadas_por_parte': case['fuentes_grupos'], 'salida': output,
+                'estado': 'error_proveedor' if record['generacion'] == 'fallida' else 'cotejable',
+                'motivo_abstencion': record['motivo_abstencion'] if stage == 'FINAL' else None,
+                'fuentes_citadas': record['fuentes'] if stage == 'FINAL' else [],
+                'contexto_admitido': context,
+            })
     material.sort(key=lambda row: row['id_ciego'])
     write_json(private / 'material_revision.json', material)
     write_json(private / 'correspondencia_reservada.json', mapping)
@@ -153,6 +168,20 @@ def aggregate(records):
             'expedientes_evaluables': len(evaluable),
             'fuentes_admitidas': sum(record['fuentes_admitidas'][0] for record in evaluable),
             'fuentes_requeridas': sum(record['fuentes_admitidas'][1] for record in evaluable),
+            'consultas_con_todas_las_fuentes_admitidas': sum(
+                required > 0 and covered == required
+                for covered, required in (r['fuentes_admitidas'] for r in evaluable)),
+            'consultas_con_todas_las_fuentes_citadas': sum(
+                required > 0 and covered == required
+                for covered, required in (r['fuentes_citadas_esperadas'] for r in evaluable)),
+            'consultas_con_fuentes_objetivo': sum(r['fuentes_admitidas'][1] > 0 for r in evaluable),
+            'total_llamadas': sum(len(record['llamadas']) for record in rows),
+            'latencia_generacion_s': compute_latency_summary(
+                [record['latencia_generacion_s'] for record in evaluable], 'Generación local',
+            ),
+            'latencia_validacion_s': compute_latency_summary(
+                [record['latencia_validacion_s'] for record in evaluable], 'Validación y renderizado',
+            ),
             'latencia_pipeline_s': compute_latency_summary(
                 [record['latencia_pipeline_s'] for record in evaluable], 'Pipeline sin recuperación compartida',
             ),
@@ -204,18 +233,23 @@ def run(index_path, gold_path, cohort, retrieval_version, detector_version):
         for case in cases:
             started = perf_counter()
             hits = (index.search(case['question'], TOP_K) if retrieval_version == 'historica'
-                    else retrieve_documentary(index, case['question']))
+                    else retrieve_documentary(index, case['question'], by_request=retrieval_version == 'por_peticion'))
             retrieval_time = perf_counter() - started
             for mode in orders[case['id']]:
                 result = evaluate_case(case['question'], hits, mode, detector=detector)
                 admitted = set(result['ids_admitidos'])
+                cited = set(result['pasajes_citados'])
                 coverage = page_coverage(case, [hit for hit in hits if hit['chunk_id'] in admitted])
+                citations = page_coverage(case, [hit for hit in hits if hit['chunk_id'] in cited])
                 result.update(case_id=case['id'], run_id=run_id, fuentes_admitidas=coverage,
+                              fuentes_citadas_esperadas=citations,
                               latencia_recuperacion_compartida_s=retrieval_time)
                 records.append(result)
                 stream.write(encode(result).decode('utf-8') + '\n')
                 stream.flush()
             print(f'{case["id"]} · {len(records)}/{manifest["filas_esperadas"]}', flush=True)
+    if local_model(MODEL) != config:
+        raise RuntimeError('Cambió la identidad de Ollama o del modelo durante la evaluación.')
     write_json(out / 'resumen.json', aggregate(records))
     write_json(out / 'trazas.json', [
         {key: value for key, value in record.items() if key not in ('raw', 'final')}
@@ -234,8 +268,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--indice', required=True, type=Path)
     parser.add_argument('--gold', required=True, type=Path)
-    parser.add_argument('--cohorte', choices=('regresion', 'verificacion'), required=True)
-    parser.add_argument('--recuperacion', choices=('historica', 'documental'), required=True)
+    parser.add_argument('--cohorte', choices=('regresion', 'verificacion', 'ampliada'), required=True)
+    parser.add_argument('--recuperacion', choices=('historica', 'documental', 'por_peticion'), required=True)
     parser.add_argument('--detector', choices=('heuristic_v1', CONTEXTUAL_VERSION), default='heuristic_v1')
     args = parser.parse_args()
     try:

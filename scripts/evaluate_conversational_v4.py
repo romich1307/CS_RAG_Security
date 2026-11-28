@@ -38,6 +38,7 @@ def main():
         'platform': platform.platform(), 'python': platform.python_version(),
         'git_status': subprocess.check_output(['git', 'status', '--porcelain'], text=True),
         'top_k': 5, 'seed': 42, 'temperature': 0, 'num_predict': {'draft': 640, 'review': 160},
+        'versiones': [3, 4], 'casos_previstos': [case['id'] for case in cases],
         'hashes': {str(p): digest(p) for p in sources},
     }
     index = demo.load_demo_index(args.index)

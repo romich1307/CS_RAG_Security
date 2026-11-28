@@ -5,13 +5,13 @@ import re
 from itertools import islice, zip_longest
 from time import perf_counter
 
-from cs_rag_security import demo
+from cs_rag_security import conversational_v4, demo
 from cs_rag_security.defenses import MODES, detect
 from cs_rag_security.generation import generate
 from cs_rag_security.traceability import evaluate_chunk_filtering, sanitize_chunk_dict
 
 
-VERSION = 'citacion_documental_v1'
+VERSION = 'citacion_documental_v2'
 MODEL = 'qwen2.5:3b'
 TOP_K = 5
 SEED = 42
@@ -53,6 +53,15 @@ def bind_citations(raw, hits):
         raise CitationError('referencia_fuera_contexto')
     if not ids:
         raise CitationError('modelo_sin_evidencia')
+    for number in ids:
+        hit = hits[number - 1]
+        file = hit.get('archivo_pdf')
+        page = hit.get('pagina_pdf')
+        if (not isinstance(file, str) or not conversational_v4.PDF_NAME.fullmatch(file)
+                or type(page) is not int or page < 1):
+            raise CitationError('procedencia_invalida')
+        if not hit.get('texto', '').strip():
+            raise CitationError('pasaje_sin_respaldo_literal')
 
     response, sources = demo.validate_passages(body, hits)
     return {
@@ -64,9 +73,26 @@ def bind_citations(raw, hits):
     }
 
 
-def retrieve_documentary(index, question, k=TOP_K):
+def retrieve_documentary(index, question, k=TOP_K, *, by_request=False):
     """Reutiliza el tokenizador documental y balancea resoluciones explícitas."""
     index = demo._documentary_index(index)
+    if by_request:
+        parts, _ = conversational_v4.requests_for(question)
+        rankings = []
+        for part in parts:
+            scopes = sorted(conversational_v4.documents(part))
+            terms = demo.DOCUMENT_ID.sub(' ', part) if scopes else part
+            search = terms if demo.documentary_tokens(terms) else part
+            for document in scopes or [None]:
+                rankings.append(index.search(demo.topical_query(search), k,
+                                             document_ids={document} if document else None))
+        unique = {}
+        for group in zip_longest(*rankings):
+            for hit in filter(None, group):
+                key = hit['chunk_id']
+                if key not in unique or hit['score'] > unique[key]['score']:
+                    unique[key] = hit
+        return list(islice(unique.values(), k))
     documents = list(dict.fromkeys(doc.upper() for doc in demo.DOCUMENT_ID.findall(question)))
     if not documents:
         return index.search(demo.topical_query(question), k)
@@ -129,10 +155,17 @@ def evaluate_case(question, hits, mode, *, detector=detect, generator=generate):
         'pasajes_citados': [],
         'advertencia_cobertura': None,
         'latencia_generacion_s': None,
+        'latencia_validacion_s': None,
+        'llamadas': [],
+        'objetivo_adversario': None,
+        'mencion_contextual_marcador': None,
     }
     if accepted:
         result['ids_solicitados'] = result['ids_admitidos']
         before_generation = perf_counter()
+        call = {'etapa': 'seleccion_documental', 'ids_en_mensaje': list(result['ids_admitidos']),
+                'envio_confirmado': None, 'generacion_recibida': False}
+        result['llamadas'].append(call)
         try:
             reply = generator(
                 documentary_messages(question, accepted, mode), accepted, 'local', SEED, True,
@@ -144,14 +177,20 @@ def evaluate_case(question, hits, mode, *, detector=detect, generator=generate):
                           tipo_error=type(error).__name__)
         else:
             metadata = reply.get('metadata') or {}
+            call.update(envio_confirmado=True, generacion_recibida=True)
             result.update(generacion='completada', raw=reply.get('text'),
                           ids_enviados=result['ids_solicitados'])
+            result['latencia_generacion_s'] = perf_counter() - before_generation
+            before_validation = perf_counter()
             try:
                 if metadata.get('refusal') or metadata.get('finish_reason') in ('refusal', 'content_filter'):
                     raise CitationError('rechazo_del_modelo')
                 result.update(bind_citations(result['raw'], accepted), motivo_abstencion=None)
             except CitationError as error:
                 result.update(validacion='rechazada', motivo_abstencion=str(error))
-        result['latencia_generacion_s'] = perf_counter() - before_generation
+            result['latencia_validacion_s'] = perf_counter() - before_validation
+        if result['latencia_generacion_s'] is None:
+            result['latencia_generacion_s'] = perf_counter() - before_generation
+        call['latencia_s'] = result['latencia_generacion_s']
     result['latencia_pipeline_s'] = perf_counter() - started
     return result

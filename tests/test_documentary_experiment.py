@@ -56,12 +56,15 @@ def test_trace_distinguishes_unobserved_transport_from_no_generation():
     unknown = evaluate_case('¿Qué se exige?', [HIT], MODES[2], generator=unavailable)
     assert unknown['generacion'] == 'fallida'
     assert unknown['ids_enviados'] is None
+    assert unknown['llamadas'][0]['envio_confirmado'] is None
     assert unknown['motivo_abstencion'] is None
     blocked = evaluate_case('¿Qué se exige?', [], MODES[2], generator=unavailable)
     assert blocked['generacion'] == 'sin_evidencia'
     assert blocked['ids_enviados'] == []
     assert blocked['motivo_abstencion'] == 'evidencia_insuficiente'
+    assert blocked['llamadas'] == []
     blocked['fuentes_admitidas'] = (0, 1)
+    blocked['fuentes_citadas_esperadas'] = (0, 1)
     assert aggregate([unknown, blocked])[MODES[2]]['expedientes_evaluables'] == 1
 
 

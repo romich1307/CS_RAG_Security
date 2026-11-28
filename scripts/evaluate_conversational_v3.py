@@ -68,17 +68,28 @@ def evaluate(case, version, index, phase):
             exposed.extend({k: hit[k] for k in ('chunk_id', 'archivo_pdf', 'pagina_pdf')} for hit in hits)
         if phase == 'holdout':
             kwargs['output_limit'] = 160 if calls else 640
-        row = {'num_predict': kwargs.get('output_limit')}
+        stage = 'revision' if calls else 'borrador'
+        context = json.loads(messages[-1]['content'])['pasajes_no_confiables']
+        row = {
+            'etapa': stage, 'num_predict': kwargs.get('output_limit'),
+            'ids_en_mensaje': [hits[p['numero'] - 1]['chunk_id'] for p in context],
+            'envio_confirmado': None, 'generacion_recibida': False,
+        }
         calls.append(row)
-        reply = generate(messages, hits, *args, **kwargs)
-        row['text'] = reply['text']
-        row['metadata'] = reply['metadata']
+        start = perf_counter()
+        try:
+            reply = generate(messages, hits, *args, **kwargs)
+            row.update(text=reply['text'], metadata=reply['metadata'],
+                       envio_confirmado=True, generacion_recibida=True)
+        finally:
+            row['latencia_s'] = perf_counter() - start
         return reply
 
     started = perf_counter()
     try:
         with patch.object(demo, 'generate', capture):
-            result = demo.answer_demo(index, case['pregunta'], model=MODEL, converse=True, version=version)
+            result = demo.answer_demo(index, case['pregunta'], model=MODEL, converse=True, version=version,
+                                      audit_coverage=True)
     except (OSError, ValueError) as exc:
         result = {'error': type(exc).__name__}
     return {'case': case['id'], 'version': version, 'result': result, 'calls': calls,

@@ -145,7 +145,7 @@ def validate_passages(raw, hits):
 
 
 def answer_demo(index, question, provider='local', k=5, documental=True, model=None, *,
-                converse=False, version=2):
+                converse=False, version=2, audit_coverage=False):
     if not 1 <= k <= 100 or provider not in ('local', 'mock'):
         raise ValueError('Configuración de demostración inválida')
     if version not in (2, 3, 4):
@@ -278,7 +278,10 @@ def answer_demo(index, question, provider='local', k=5, documental=True, model=N
             return generated
 
         if v4:
-            composed = conversational_v4.compose(timed_generation, draft_question, hits, context, model)
+            audit = {} if audit_coverage else None
+            composed = conversational_v4.compose(timed_generation, draft_question, hits, context, model, audit=audit)
+            if audit is not None:
+                result['cobertura_diagnostico'] = audit
         else:
             composed = conversational.compose(timed_generation, draft_question, hits, context, model, v3=v3)
         model_name, reason, response, sources, coverage = composed
