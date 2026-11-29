@@ -1,0 +1,4 @@
+﻿condicion,origen,n,entregas,abstenciones,cobertura_completa,cobertura_parcial,todas_paginas_recuperadas,todas_paginas_admitidas,todas_paginas_citadas,calls,raw_registradas,latencia_mediana_ms
+A,ejecutada,10,6,4,6,0,10,10,6,13,10,3385.441249993164
+B,ejecutada,10,1,9,1,0,10,10,1,10,10,1319.2220499622636
+C,reutilizada por equivalencia,10,10,0,9,1,10,10,10,16,10,2581.996250024531

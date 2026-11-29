@@ -1,0 +1,7 @@
+﻿método,indicador,numerador,denominador,porcentaje
+TF-IDF,consultas_con_todas_las_referencias,3,5,60.0
+TF-IDF,peticiones_cubiertas,7,10,70.0
+MiniLM,consultas_con_todas_las_referencias,1,5,20.0
+MiniLM,peticiones_cubiertas,3,10,30.0
+ranking_documental_v5,consultas_con_todas_las_referencias,2,5,40.0
+ranking_documental_v5,peticiones_cubiertas,7,10,70.0
