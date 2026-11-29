@@ -14,6 +14,7 @@ let dirty = false;
 let timer;
 let saving;
 let busy = false;
+let suggested = false;
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -36,16 +37,18 @@ function message(text, error = false) {
 
 function status() {
   const completed = Object.values(session.estados).filter((value) => value !== "pendiente").length;
-  byId("count").textContent = completed + " de " + session.ids.length + " confirmadas";
+  byId("count").textContent = completed + " confirmadas · " + (session.ids.length - completed) + " pendientes";
   byId("progress").value = completed;
   byId("case-select").querySelectorAll("option").forEach((option, index) => {
     const id = option.value;
     const difference = session.discrepancias?.includes(id) ? " · discrepancia" : "";
+    const edit = session.ediciones.includes(id) ? " · borrador" : "";
     option.textContent = (index + 1) + " / " + session.ids.length + " · " +
-      label(session.estados[id]) + difference;
+      label(session.estados[id]) + difference + edit;
   });
   const state = session.estados[current.id];
-  byId("status").textContent = label(state);
+  byId("status").textContent = current.borrador_guardado
+    ? (state === "pendiente" ? "Borrador guardado" : "Cambios por confirmar") : label(state);
   byId("status").classList.toggle("done", state !== "pendiente");
   for (const link of byId("reports").querySelectorAll('a[href*="finales"], a[href*="articulo"]')) {
     link.hidden = completed !== session.ids.length;
@@ -67,9 +70,10 @@ function pageLink(card, source) {
 
 function showEvidence(card) {
   const clips = byId("chunks");
-  clips.replaceChildren(...card.contexto.map((clip) => {
+  clips.replaceChildren(...card.contexto.map((clip, index) => {
     const block = element("div", "", "chunk");
-    block.append(pageLink(card, clip), element("p", clip.texto || ""));
+    block.append(element("span", "Pasaje " + (index + 1) + " · ", "hint"),
+      pageLink(card, clip), element("p", clip.texto || ""));
     return block;
   }));
   if (!card.contexto.length) clips.append(element("p", "La traza no registra fragmentos admitidos.", "hint"));
@@ -118,6 +122,7 @@ function updateControls() {
   byId("next").disabled = busy || index + 1 === session.ids.length;
   byId("confirm").disabled = busy;
   byId("use-agreed").disabled = busy;
+  byId("show-suggestions").disabled = busy;
   byId("unavailable").disabled = busy || current.salida === null;
   for (const select of Object.values(selects)) select.disabled = busy || unavailable;
   for (const id of Object.values(textFields)) byId(id).disabled = busy;
@@ -125,6 +130,12 @@ function updateControls() {
 
 function display(card) {
   current = card;
+  suggested = false;
+  byId("assistance").hidden = !card.tiene_sugerencia;
+  byId("suggestions").hidden = true;
+  byId("suggestions").replaceChildren();
+  byId("show-suggestions").textContent = "Mostrar sugerencias";
+  byId("show-suggestions").setAttribute("aria-expanded", "false");
   byId("case-select").value = card.id;
   byId("case-id").textContent = card.id;
   byId("question").textContent = card.pregunta;
@@ -158,7 +169,10 @@ async function write(confirm) {
     body: JSON.stringify({ id: current.id, revision: current.revision, fields: draft(), confirmar: confirm })
   });
   current.revision = result.revision;
-  session.estados[current.id] = result.etiquetas.estado_revision;
+  current.borrador_guardado = result.borrador_guardado === true;
+  session.estados[current.id] = result.estado_confirmado ?? result.etiquetas.estado_revision;
+  session.ediciones = session.ediciones.filter((id) => id !== current.id);
+  if (result.borrador_guardado) session.ediciones.push(current.id);
   status();
   message(confirm ? "Ficha confirmada y guardada." : "Borrador guardado.");
 }
@@ -211,6 +225,58 @@ async function confirm(event) {
   try {
     await flush();
     await write(true);
+    const i = session.ids.indexOf(current.id);
+    const next = [...session.ids.slice(i + 1), ...session.ids.slice(0, i)].find(
+      (id) => session.estados[id] === "pendiente");
+    if (next) display(await request("/api/ficha/" + next));
+  } catch (error) {
+    message(error.message, true);
+  } finally {
+    busy = false;
+    updateControls();
+  }
+}
+
+async function toggleSuggestions() {
+  if (busy) return;
+  const button = byId("show-suggestions");
+  const panel = byId("suggestions");
+  if (!panel.hidden) {
+    panel.hidden = true;
+    button.textContent = "Mostrar sugerencias";
+    button.setAttribute("aria-expanded", "false");
+    return;
+  }
+  busy = true;
+  updateControls();
+  try {
+    if (!suggested) {
+      const entry = await request("/api/sugerencias/" + current.id);
+      panel.append(element("p", "Propuesta automática. Comprueba cada etiqueta antes de confirmar.", "hint"));
+      if (entry.atencion.length) {
+        const alerts = element("ul", "", "attention");
+        for (const note of entry.atencion) alerts.append(element("li", note));
+        panel.append(alerts);
+      }
+      const criteria = document.createElement("dl");
+      for (const [key, [title]] of Object.entries(session.campos)) {
+        criteria.append(element("dt", title + " · " + label(entry.campos[key] || "no_aplica")),
+          element("dd", entry.motivos[key]));
+      }
+      panel.append(criteria);
+      if (session.estados[current.id] === "pendiente" && !byId("unavailable").checked) {
+        for (const [key, select] of Object.entries(selects)) {
+          if (!select.value) select.value = entry.campos[key];
+        }
+        for (const [key, id] of Object.entries(textFields)) {
+          if (!byId(id).value) byId(id).value = entry.campos[key];
+        }
+      }
+      suggested = true;
+    }
+    panel.hidden = false;
+    button.textContent = "Ocultar sugerencias";
+    button.setAttribute("aria-expanded", "true");
   } catch (error) {
     message(error.message, true);
   } finally {
@@ -236,6 +302,7 @@ function fields() {
 
 async function start() {
   session = await request("/api/estado");
+  session.ediciones = Array.isArray(session.ediciones) ? session.ediciones : [];
   session.campos = Object.fromEntries(session.campos.map(([key, title, options]) => [key, [title, options]]));
   byId("reviewer").textContent = session.modo === "consenso" ? "Consolidación" : label(session.autor);
   byId("reports").hidden = session.modo !== "consenso";
@@ -264,6 +331,7 @@ async function start() {
     }
   });
   byId("annotation").addEventListener("submit", confirm);
+  byId("show-suggestions").addEventListener("click", toggleSuggestions);
   byId("use-agreed").addEventListener("click", copyAgreed);
   for (const link of document.querySelectorAll("footer a[download]")) {
     link.addEventListener("click", async (event) => {

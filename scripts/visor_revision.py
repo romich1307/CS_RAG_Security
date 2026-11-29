@@ -11,6 +11,7 @@ from pathlib import Path
 import random
 import re
 import secrets
+import socket
 import sqlite3
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 from uuid import uuid4
@@ -152,10 +153,25 @@ def validate(fields, *, final, card, consensus=False):
     return row
 
 
+def load_suggestions(path, dossier):
+    packet = json.loads(path.read_bytes())
+    if packet.get('lote_sha256') != dossier.digest or set(packet.get('fichas', {})) != dossier.by_id.keys():
+        raise ValueError('Las sugerencias deben corresponder exactamente al lote ciego.')
+    for key, entry in packet['fichas'].items():
+        if (set(entry) != {'campos', 'motivos', 'atencion'} or set(entry['motivos']) != set(FIELDS)
+                or any(not isinstance(reason, str) or not reason.strip() for reason in entry['motivos'].values())
+                or not isinstance(entry['atencion'], list)
+                or any(not isinstance(note, str) for note in entry['atencion'])):
+            raise ValueError('Faltan motivos o etiquetas en una sugerencia.')
+        validate(entry['campos'], final=True, card=dossier.by_id[key])
+    return packet['fichas']
+
+
 class Review:
-    def __init__(self, dossier, directory, reviewer, pdf_dir=None, authors=None, groups=None):
+    def __init__(self, dossier, directory, reviewer, pdf_dir=None, authors=None, groups=None, suggestions=None):
         self.dossier, self.reviewer = dossier, reviewer
         self.authors, self.groups = authors, groups
+        self.suggestions = suggestions or {}
         self.path = directory / f'{dossier.digest[:12]}_{reviewer}.sqlite3'
         self.token = secrets.token_urlsafe(24)
         self.pdfs = {}
@@ -171,6 +187,7 @@ class Review:
         directory.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
             db.execute('CREATE TABLE IF NOT EXISTS rows (id TEXT PRIMARY KEY, value TEXT NOT NULL)')
+            db.execute('CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, value TEXT NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS session (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
             db.execute('INSERT OR IGNORE INTO session VALUES (?,?)', ('dossier', dossier.digest))
             if db.execute('SELECT value FROM session WHERE key=?', ('dossier',)).fetchone()[0] != dossier.digest:
@@ -194,12 +211,26 @@ class Review:
         saved = {key: json.loads(value) for key, value in db.execute('SELECT id,value FROM rows')}
         return {k: saved.get(k, EMPTY) for k in self.dossier.by_id}
 
+    def saved_card(self, db, key):
+        saved = db.execute('SELECT value FROM rows WHERE id=?', (key,)).fetchone()
+        draft = db.execute('SELECT value FROM drafts WHERE id=?', (key,)).fetchone()
+        decision = json.loads(saved[0]) if saved else EMPTY
+        working = json.loads(draft[0]) if draft else None
+        return decision, working, revision([decision, working])
+
+    def suggestion(self, key):
+        if key not in self.suggestions:
+            raise ValueError('Esta ficha no tiene sugerencias.')
+        return self.suggestions[key]
+
     def state(self):
         with self.connect() as db:
             rows = self.rows(db)
+            edits = [key for (key,) in db.execute('SELECT id FROM drafts')]
             position = db.execute('SELECT value FROM session WHERE key=?', ('position',)).fetchone()
         value = {
             'ids': list(rows), 'estados': {k: row['estado_revision'] for k, row in rows.items()},
+            'ediciones': edits, 'asistida': bool(self.suggestions),
             'posicion': position[0] if position else None, 'autor': self.reviewer,
             'modo': 'consenso' if self.authors else 'revision',
             'campos': [[key, name, options] for key, (name, options) in FIELDS.items()],
@@ -213,9 +244,11 @@ class Review:
         if key not in self.dossier.by_id:
             raise ValueError('No se encontró la ficha.')
         with self.connect() as db:
-            value = self.rows(db)[key]
+            decision, working, token = self.saved_card(db, key)
             db.execute('INSERT OR REPLACE INTO session VALUES (?,?)', ('position', key))
-        result = {**self.dossier.view(key, self.pdfs), 'etiquetas': value, 'revision': revision(value)}
+        result = {**self.dossier.view(key, self.pdfs), 'etiquetas': decision if working is None else working,
+                  'revision': token, 'estado_confirmado': decision['estado_revision'],
+                  'borrador_guardado': working is not None, 'tiene_sugerencia': key in self.suggestions}
         if self.authors:
             result['autores'] = [rows[key] for rows in self.authors]
         return result
@@ -231,21 +264,30 @@ class Review:
                        consensus=self.authors is not None)
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            old = self.rows(db)[key]
-            if revision(old) != data.get('revision'):
+            _, _, token = self.saved_card(db, key)
+            if token != data.get('revision'):
                 raise ValueError('La ficha cambió en otra ventana. Recarga para continuar.')
-            db.execute('INSERT OR REPLACE INTO rows VALUES (?,?)', (key, json_bytes(row).decode()))
-        return {'etiquetas': row, 'revision': revision(row)}
+            if confirmed:
+                db.execute('INSERT OR REPLACE INTO rows VALUES (?,?)', (key, json_bytes(row).decode()))
+                db.execute('DELETE FROM drafts WHERE id=?', (key,))
+            else:
+                db.execute('INSERT OR REPLACE INTO drafts VALUES (?,?)', (key, json_bytes(row).decode()))
+            decision, working, token = self.saved_card(db, key)
+        return {'etiquetas': row, 'revision': token, 'estado_confirmado': decision['estado_revision'],
+                'borrador_guardado': working is not None}
 
     def export(self, name):
         with self.connect() as db:
             rows = self.rows(db)
         data = [{'id_ciego': k, 'autor': self.reviewer, 'lote_sha256': self.dossier.digest, **row}
                 for k, row in rows.items()]
+        columns = tuple(data[0])
+        if self.suggestions:
+            data = [row for row in data if row['estado_revision'] in DONE]
         if name == 'anotaciones.json':
             return json_bytes(data), 'application/json'
         if name == 'anotaciones.csv':
-            return csv_bytes(list(data[0]), data), 'text/csv; charset=utf-8'
+            return csv_bytes(columns, data), 'text/csv; charset=utf-8'
         if not self.authors:
             raise ValueError('Los informes comparados se abren en modo consolidación.')
         if name == 'acuerdo.json':
@@ -522,6 +564,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(json_bytes(self.review.card(path.removeprefix('/api/ficha/'))))
             except ValueError as exc:
                 return self.error(404, str(exc))
+        if path.startswith('/api/sugerencias/'):
+            try:
+                return self.respond(json_bytes(self.review.suggestion(path.removeprefix('/api/sugerencias/'))))
+            except ValueError as exc:
+                return self.error(404, str(exc))
         if path.startswith('/pdf/'):
             _, _, item = path.split('/', 2)
             key, _, name = item.partition('/')
@@ -559,8 +606,19 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(400, str(exc))
 
 
+class ReviewServer(ThreadingHTTPServer):
+    if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+        allow_reuse_address = False
+        allow_reuse_port = False
+
+    def server_bind(self):
+        if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def serve(review, port):
-    with ThreadingHTTPServer(('127.0.0.1', port), Handler) as server:
+    with ReviewServer(('127.0.0.1', port), Handler) as server:
         server.review = review
         print(f'Abre http://127.0.0.1:{server.server_port}/ · {review.reviewer}', flush=True)
         print(f'Progreso local: {review.path}', flush=True)
@@ -593,6 +651,7 @@ def main():
         entry.add_argument('--pdf-dir', type=Path, help='Carpeta privada con los PDF autorizados.')
         entry.add_argument('--port', type=int, default=port)
     review.add_argument('--autor', choices=('1', '2'), default='1')
+    review.add_argument('--sugerencias', type=Path, help='Archivo separado de sugerencias del lote.')
     individual.add_argument('--anotaciones', type=Path, required=True)
     individual.add_argument('--clave', type=Path, required=True)
     merge.add_argument('--autor-1', type=Path, required=True)
@@ -607,7 +666,9 @@ def main():
             print(json.dumps(security_inventory(args.paquete), ensure_ascii=False, indent=2))
         elif args.command == 'revisar':
             dossier = Dossier(args.paquete, args.autor)
-            serve(Review(dossier, args.salida, f'autor_{args.autor}', args.pdf_dir), args.port)
+            suggestions = load_suggestions(args.sugerencias, dossier) if args.sugerencias else None
+            serve(Review(dossier, args.salida, f'autor_{args.autor}', args.pdf_dir,
+                         suggestions=suggestions), args.port)
         elif args.command == 'resultados':
             dossier = Dossier(args.paquete)
             reports = export_individual(dossier, args.anotaciones, args.clave, args.salida)

@@ -84,6 +84,30 @@ def test_qa_abstention_with_citations_and_missing_material(dossier):
     assert no_cites['calidad_respuesta'] == 'correcta'
 
 
+def test_assisted_review_keeps_suggestions_drafts_and_decisions_separate(tmp_path, dossier):
+    key = dossier.cards[0]['id_ciego']
+    suggested = labels(observaciones='Propuesta')
+    entry = {'campos': suggested, 'motivos': dict.fromkeys(visor.FIELDS, 'Motivo documental.'),
+             'atencion': ['Verificar la página.']}
+    review = visor.Review(dossier, tmp_path, 'autor_1', suggestions={key: entry})
+    assert review.card(key)['tiene_sugerencia']
+    assert 'Propuesta' not in str(review.card(key))
+    assert review.suggestion(key) == entry
+    assert json.loads(review.export('anotaciones.json')[0]) == []
+    assert visor.read_csv(review.export('anotaciones.csv')[0]) == []
+    save(review, key, suggested, confirmed=False)
+    assert json.loads(review.export('anotaciones.json')[0]) == []
+    save(review, key, labels(observaciones='Confirmada'))
+    save(review, key, labels(observaciones='Corrección pendiente'), confirmed=False)
+    resumed = visor.Review(dossier, tmp_path, 'autor_1', suggestions={key: entry})
+    assert resumed.card(key)['etiquetas']['observaciones'] == 'Corrección pendiente'
+    assert resumed.state()['estados'][key] == 'anotado'
+    assert json.loads(resumed.export('anotaciones.json')[0])[0]['observaciones'] == 'Confirmada'
+    save(resumed, key, labels(observaciones='Corrección confirmada'))
+    assert not resumed.card(key)['borrador_guardado']
+    assert json.loads(resumed.export('anotaciones.json')[0])[0]['observaciones'] == 'Corrección confirmada'
+
+
 def test_consolidation_requires_complete_inputs_and_keeps_exports_intact(tmp_path, dossier):
     files = []
     for author in ('autor_1', 'autor_2'):
