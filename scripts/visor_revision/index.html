@@ -38,7 +38,7 @@
             <summary>Fragmentos admitidos</summary>
             <div id="chunks"></div>
           </details>
-          <details>
+          <details open>
             <summary>Respuesta de referencia y páginas</summary>
             <div id="reference"></div>
           </details>
@@ -56,6 +56,12 @@
             <summary>Rúbrica de evaluación</summary>
             <div class="rubric" id="rubric"></div>
           </details>
+          <section id="assistance" hidden>
+            <div class="actions">
+              <button type="button" id="show-suggestions" aria-controls="suggestions" aria-expanded="false">Mostrar sugerencias</button>
+            </div>
+            <div id="suggestions" class="suggestions" hidden></div>
+          </section>
           <form id="annotation">
             <label class="check"><input type="checkbox" id="unavailable"> No evaluable</label>
             <div id="fields" class="fields"></div>
@@ -74,7 +80,7 @@
               </div>
             </div>
             <div class="actions">
-              <button type="submit" class="primary" id="confirm">Confirmar ficha</button>
+              <button type="submit" class="primary" id="confirm">Confirmar y continuar</button>
               <span id="message" class="message" role="status"></span>
             </div>
           </form>

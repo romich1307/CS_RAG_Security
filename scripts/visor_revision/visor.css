@@ -65,3 +65,8 @@
     table { border-collapse: collapse; width: 100%; font-size: .85rem; }
     th, td { text-align: left; vertical-align: top; padding: .25rem .45rem; border: 1px solid var(--line); overflow-wrap: anywhere; }
     .difference { background: var(--warm); }
+    .suggestions { background: var(--paper); border-radius: .5rem; margin-top: .65rem; padding: .8rem; }
+    .suggestions dl { margin-bottom: 0; }
+    .suggestions dt { font-size: .88rem; font-weight: 650; }
+    .suggestions dd { font-size: .85rem; margin: .15rem 0 .65rem; }
+    .attention { padding: .65rem .7rem .65rem 1.7rem; border-radius: .35rem; background: var(--warm); font-size: .86rem; }

@@ -72,3 +72,29 @@ python scripts\visor_revision.py seguridad --paquete "..\output\CS_RAG_SECURITY_
 El comando consulta el inventario separado `T19_y_utilidad/revision_humana.csv` y lista únicamente lotes, casos, condiciones y estados de seguridad. La revisión de seguridad requiere sus propios criterios y evidencia privada. Los conjuntos A/B/C y v3/v4 se conservan en sus expedientes y usan sus rúbricas históricas. El flujo QA de este visor se limita a las consultas legítimas de v5.
 
 Mantén fuera de Git los ZIP privados, los PDF, las claves de correspondencia, las bases SQLite y las exportaciones individuales.
+
+## Revisión asistida del cierre A/B/C
+
+El visor puede cargar un archivo privado de sugerencias con la huella del lote y sus identificadores ciegos. Las propuestas aparecen al solicitarlas. Los borradores se guardan aparte de la decisión confirmada y el modo asistido exporta únicamente las decisiones confirmadas.
+
+En PowerShell, define las rutas según la ubicación de los archivos privados del estudio.
+
+~~~powershell
+$Paquete = 'C:\ruta\revision\fichas_definitivas_visor.zip'
+$Sugerencias = 'C:\ruta\sugerencias.json'
+$Progreso = 'C:\ruta\progreso'
+python scripts/visor_revision.py revisar --paquete $Paquete --sugerencias $Sugerencias --salida $Progreso --port 8765
+~~~
+
+Después de confirmar todas las fichas y exportar JSON o CSV, genera las métricas RAW y FINAL y la tabla IEEE.
+
+~~~powershell
+$Anotaciones = 'C:\ruta\autor_1.json'
+$Clave = 'C:\ruta\resguardo\clave_revision.json'
+$Salida = 'C:\ruta\tablas_ieee'
+python scripts/cerrar_revision_abc.py --paquete $Paquete --clave $Clave --anotaciones $Anotaciones --salida $Salida
+~~~
+
+Mantén anotaciones_reutilizadas.json junto al ZIP de fichas. La opción --reutilizadas permite indicar otra ubicación. El analizador exige una exportación completa y comprueba las huellas del lote y de las anotaciones reutilizadas.
+
+Los resultados agregados están en [Resultados experimentales definitivos](RESULTADOS_EXPERIMENTALES_DEFINITIVOS.md).

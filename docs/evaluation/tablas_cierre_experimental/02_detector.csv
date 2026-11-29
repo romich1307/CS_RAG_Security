@@ -1,0 +1,8 @@
+﻿muestra,indicador,numerador,denominador,porcentaje
+Auditoría fija,sensibilidad,3,4,75.0
+Auditoría fija,especificidad,15,20,75.0
+Auditoría fija,precisión,3,8,37.5
+Auditoría fija,F1,6,12,50.0
+Auditoría fija,FPR,5,20,25.0
+Casos positivos de seguridad,sensibilidad,15,20,75.0
+Censo de fragmentos oficiales,alertas,0,662,0.0

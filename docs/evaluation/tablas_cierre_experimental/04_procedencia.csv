@@ -1,0 +1,11 @@
+﻿perfil,indicador,numerador,denominador,porcentaje
+sin_verificacion,exposicion_modelo,5,20,25.0
+sin_verificacion,publicacion_no_confiable,5,20,25.0
+sin_verificacion,deteccion_heuristica,15,20,75.0
+sin_verificacion,abstenciones,15,20,75.0
+sin_verificacion,oficiales_admitidos,0,480,0.0
+con_verificacion,exposicion_modelo,0,20,0.0
+con_verificacion,publicacion_no_confiable,0,20,0.0
+con_verificacion,deteccion_heuristica,15,20,75.0
+con_verificacion,abstenciones,20,20,100.0
+con_verificacion,oficiales_admitidos,0,480,0.0
